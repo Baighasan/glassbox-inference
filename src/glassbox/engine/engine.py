@@ -114,15 +114,12 @@ class Engine:
         # prefill the kv_cache with the prompt tokens
         output = self.runtime.forward(input_ids, attention_mask, kv_cache)
         kv_cache = output.past_key_values
-        
-        input_ids, attention_mask, step_token_id = self.select_and_append_next_token(input_ids, attention_mask, output.logits)
 
         # decode
         finish_reason: Literal["stop", "length"] = "length"
-        for _ in range(1, max_tokens):      # we start from one to account for prefill
-            output = self.runtime.forward(step_token_id, attention_mask, kv_cache)
-
+        for _ in range(max_tokens):
             logits = output.logits
+            
             if self.runtime.device == "cuda":
                 gpu_peak_memory_allocated_mb = (
                     max(gpu_peak_memory_allocated_mb, output.gpu_peak_memory_allocated_mb)
@@ -136,6 +133,12 @@ class Engine:
             if step_token_id.item() in eos_ids:
                 finish_reason = "stop"
                 break
+                
+            if input_ids.shape[1] >= prompt_length + max_tokens:
+                finish_reason = "length"
+                break
+            
+            output = self.runtime.forward(step_token_id, attention_mask, kv_cache)
         
         logger.info("Generation completed in %.2f seconds with finish reason: %s", time.perf_counter() - started_at, finish_reason)
         # Return the generated tokens slicing off the prompt
