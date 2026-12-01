@@ -59,6 +59,8 @@ class CompletionResponseChoice(BaseModel):
 class GlassboxMetrics(BaseModel):
     total_latency_ms: float
     tokens_per_second: float
+    time_to_first_token: float
+    inter_token_latency: float
     device: Device
     dtype: Dtype
     model_load_seconds: float | None

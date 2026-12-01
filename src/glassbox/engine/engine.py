@@ -30,6 +30,8 @@ class CompletionResult:
     finish_reason: Literal["stop", "length"]
     latency_ms: float
     tokens_per_second: float
+    time_to_first_token: float
+    inter_token_latency: float
     gpu_memory_allocated_mb: float | None
     gpu_peak_memory_allocated_mb: float | None
     gpu_memory_reserved_mb: float | None
@@ -113,6 +115,8 @@ class Engine:
         
         # prefill the kv_cache with the prompt tokens
         output = self.runtime.forward(input_ids, attention_mask, kv_cache)
+        first_token_at = time.perf_counter()
+        ttft = (first_token_at - started_at) * 1000
         kv_cache = output.past_key_values
 
         # decode
@@ -139,11 +143,14 @@ class Engine:
                 break
             
             output = self.runtime.forward(step_token_id, attention_mask, kv_cache)
+        last_token_at = time.perf_counter()
+        
         
         logger.info("Generation completed in %.2f seconds with finish reason: %s", time.perf_counter() - started_at, finish_reason)
         # Return the generated tokens slicing off the prompt
         generated_ids = input_ids[:, prompt_length:]
         completion_token_ids = tuple(int(token_id) for token_id in generated_ids[0].tolist())
+        itl = (last_token_at - first_token_at) * 1000 / max(len(completion_token_ids), 1)
         logger.debug("Generated token IDs: %s", completion_token_ids)
 
 
@@ -162,6 +169,8 @@ class Engine:
             finish_reason=finish_reason,
             latency_ms=elapsed_seconds * 1000,
             tokens_per_second=completion_tokens / max(elapsed_seconds, 1e-9),
+            time_to_first_token=ttft,
+            inter_token_latency=itl,
             gpu_memory_allocated_mb=output.gpu_memory_allocated_mb,
             gpu_peak_memory_allocated_mb=gpu_peak_memory_allocated_mb,
             gpu_memory_reserved_mb=output.gpu_memory_reserved_mb,

@@ -113,6 +113,8 @@ async def completions(
     metrics = GlassboxMetrics(
         total_latency_ms=completion_result.latency_ms,
         tokens_per_second=completion_result.tokens_per_second,
+        time_to_first_token=completion_result.time_to_first_token,
+        inter_token_latency=completion_result.inter_token_latency,
         device=runtime.device,
         dtype="float32" if runtime.dtype == torch.float32 else "float16",
         model_load_seconds=runtime.model_load_seconds,
