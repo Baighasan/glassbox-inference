@@ -45,7 +45,6 @@ class FakeRuntime:
 
     def set_device(self, device: str) -> None:
         self.device = device
-        self.dtype = torch.float16 if device == "cuda" else torch.float32
 
     def load(self, model_name: str) -> object:
         self.load_calls += 1
@@ -144,17 +143,25 @@ def test_eos_stops_early_including_on_the_last_step() -> None:
     assert last_result.finish_reason == "stop"
 
 
-def test_missing_eos_runs_until_max_tokens(
+@pytest.mark.parametrize(
+    ("eos_token_id", "max_tokens", "expected_finish_reason"),
+    [(None, 3, "length"), (5, 5, "stop")],
+)
+def test_generate_times_first_and_final_tokens(
     monkeypatch: pytest.MonkeyPatch,
+    eos_token_id: int | None,
+    max_tokens: int,
+    expected_finish_reason: str,
 ) -> None:
     prompt_ids = [8, 6]
     runtime = FakeRuntime(next_ids=[3, 4, 5])
-    tokenizer = FakeTokenizer(prompt_ids, eos_token_id=None)
+    tokenizer = FakeTokenizer(prompt_ids, eos_token_id=eos_token_id)
     engine = _engine(runtime)
     engine.tokenizer = tokenizer  # type: ignore[assignment]
     engine.tokenizer_name = DEFAULT_MODEL
 
     selected_tokens = 0
+    clock_read_steps: list[int] = []
     forward_elapsed_ms = (0, 80, 140, 220)
     select_next_token = engine.select_and_append_next_token
 
@@ -169,6 +176,7 @@ def test_missing_eos_runs_until_max_tokens(
         return result
 
     def perf_counter() -> float:
+        clock_read_steps.append(selected_tokens)
         elapsed_ms = forward_elapsed_ms[runtime.forward_calls] + 10 * selected_tokens
         return elapsed_ms / 1000
 
@@ -178,11 +186,11 @@ def test_missing_eos_runs_until_max_tokens(
     )
 
     result = asyncio.run(
-        engine.generate(model_name=DEFAULT_MODEL, text="Hello", max_tokens=3)
+        engine.generate(model_name=DEFAULT_MODEL, text="Hello", max_tokens=max_tokens)
     )
 
     assert result.completion_token_ids == (3, 4, 5)
-    assert result.finish_reason == "length"
+    assert result.finish_reason == expected_finish_reason
     assert result.prompt_tokens == len(prompt_ids)
     assert result.completion_tokens == 3
     assert result.latency_ms == 250
@@ -191,6 +199,7 @@ def test_missing_eos_runs_until_max_tokens(
     assert (result.time_to_first_token, result.inter_token_latency) == pytest.approx(
         (90, 80)
     )
+    assert 2 not in clock_read_steps
 
 
 def test_second_generate_reuses_the_tokenizer(monkeypatch: pytest.MonkeyPatch) -> None:

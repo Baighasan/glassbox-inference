@@ -45,6 +45,8 @@ def _mock_metrics(
     return GlassboxMetrics(
         total_latency_ms=latency_ms,
         tokens_per_second=usage.completion_tokens / elapsed_seconds,
+        time_to_first_token=None,
+        inter_token_latency=None,
         device=DEFAULT_DEVICE,
         dtype=DEFAULT_DTYPE,
         model_load_seconds=None,

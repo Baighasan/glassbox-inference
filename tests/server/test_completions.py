@@ -88,7 +88,6 @@ class RecordingRuntime:
 
     def set_device(self, device: str) -> None:
         self.device = device
-        self.dtype = torch.float16 if device == "cuda" else torch.float32
 
     def unload(self) -> None:
         self.model = None
@@ -276,8 +275,9 @@ def test_omitted_generation_fields_use_process_settings(
 
     assert before.json()["loaded"] is False
     assert before.json()["device"] == "cuda"
-    assert before.json()["dtype"] == "float16"
+    assert before.json()["dtype"] == "float32"
     assert response.status_code == 200
+    assert response.json()["glassbox_metrics"]["dtype"] == "float32"
     assert engine.calls[0].device == "cuda"
     assert engine.calls[0].max_tokens == 32
 

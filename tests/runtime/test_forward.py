@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from transformers import Cache
 
 from glassbox.config import DEFAULT_MODEL
 from glassbox.runtime.runtime import Runtime
@@ -16,15 +17,16 @@ class LogitsModule(torch.nn.Module):
         self,
         input_ids: torch.Tensor,
         attention_mask: torch.Tensor,
+        past_key_values: Cache | None = None,
         use_cache: bool = False,
     ) -> SimpleNamespace:
         del attention_mask, use_cache
         batch, seq = input_ids.shape
-        logits = self.weight.view(1, 1, -1).expand(batch, seq, -1).to(input_ids.dtype)
-        return SimpleNamespace(logits=logits)
+        logits = self.weight.view(1, 1, -1).expand(batch, seq, -1)
+        return SimpleNamespace(logits=logits, past_key_values=past_key_values)
 
 
-def test_set_device_selects_dtype_without_moving_weights() -> None:
+def test_set_device_keeps_float32_dtype() -> None:
     runtime = Runtime()
 
     runtime.set_device("cpu")
@@ -33,7 +35,7 @@ def test_set_device_selects_dtype_without_moving_weights() -> None:
 
     runtime.set_device("cuda")
     assert runtime.device == "cuda"
-    assert runtime.dtype == torch.float16
+    assert runtime.dtype == torch.float32
 
 
 def test_forward_on_cpu_returns_logits_without_gpu_stats() -> None:
@@ -42,7 +44,7 @@ def test_forward_on_cpu_returns_logits_without_gpu_stats() -> None:
     input_ids = torch.tensor([[1, 2, 3]])
     attention_mask = torch.ones_like(input_ids)
 
-    result = runtime.forward(input_ids, attention_mask)
+    result = runtime.forward(input_ids, attention_mask, past_key_values=None)
 
     assert result.logits.shape == (1, 3, 4)
     assert result.gpu_memory_allocated_mb is None
@@ -77,11 +79,14 @@ def test_load_moves_stub_to_cuda_and_forward_reports_memory() -> None:
     assert loaded is module
     parameter = next(module.parameters())
     assert parameter.device.type == "cuda"
-    assert parameter.dtype == torch.float16
+    assert parameter.dtype == torch.float32
 
-    result = runtime.forward(torch.tensor([[1, 2]]), torch.tensor([[1, 1]]))
+    result = runtime.forward(
+        torch.tensor([[1, 2]]), torch.tensor([[1, 1]]), past_key_values=None
+    )
 
     assert result.logits.shape == (1, 2, 4)
+    assert result.logits.dtype == torch.float32
     assert result.gpu_memory_allocated_mb is not None
     assert result.gpu_peak_memory_allocated_mb is not None
     assert result.gpu_memory_reserved_mb is not None
