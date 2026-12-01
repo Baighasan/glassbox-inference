@@ -93,14 +93,31 @@ A completion request can override the defaults with `device` and `max_tokens`.
 
 ## KV-cache benchmark
 
-The benchmark uses GPT‑2 in FP32 with batch size one across six workloads spanning 32–768 prompt tokens and 32–256 generated tokens. Suite throughput is total generated tokens divided by total prefill and decode time, starting with loaded weights and tokenized inputs.
+The benchmark uses GPT‑2 in FP32 with batch size one across six workloads spanning 32–768 prompt tokens and 32–256 generated tokens. Each trial starts with loaded weights and tokenized inputs after warmup. Suite throughput is total generated tokens divided by total prefill and decode time.
 
 | Device | Uncached tok/s | Cached tok/s | Speedup |
 | --- | ---: | ---: | ---: |
-| Intel Core i9‑9880H | 1.35 | 29.95 | **22.21×** |
-| NVIDIA Quadro T2000 | 6.10 | 108.20 | **17.73×** |
+| Intel Core i9‑9880H | 1.55 | 30.92 | **19.90×** |
+| NVIDIA Quadro T2000 | 6.23 | 109.18 | **17.52×** |
 
-The largest workload retained about 72 MiB of KV tensors and increased peak CUDA allocation by about 5 MiB. The CPU result uses one trial per mode with eight PyTorch threads. The CUDA result uses the median of three trials per mode for each workload. [Benchmark runner](scripts/bench_kv_cache.py)
+Time to first token (TTFT) measures the time from the start of inference through selection of the first token. Average inter-token latency (ITL) divides the time from the first to the last token by the number of gaps between them. The CPU uses a wall clock and the GPU uses CUDA stream events for both latency metrics.
+
+| Device | Prompt tokens | Generated tokens | Uncached TTFT (ms) | Cached TTFT (ms) | Uncached ITL (ms) | Cached ITL (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| i9‑9880H | 32 | 32 | 28.99 | 88.83 | 109.09 | 37.53 |
+| i9‑9880H | 128 | 64 | 211.61 | 213.05 | 284.52 | 37.50 |
+| i9‑9880H | 256 | 128 | 470.37 | 256.85 | 415.56 | 25.90 |
+| i9‑9880H | 512 | 128 | 468.93 | 462.28 | 598.06 | 28.22 |
+| i9‑9880H | 512 | 256 | 519.94 | 518.87 | 667.26 | 28.69 |
+| i9‑9880H | 768 | 256 | 727.36 | 723.37 | 915.46 | 31.22 |
+| T2000 | 32 | 32 | 14.11 | 14.26 | 15.56 | 6.77 |
+| T2000 | 128 | 64 | 25.39 | 25.78 | 47.39 | 6.80 |
+| T2000 | 256 | 128 | 54.40 | 55.93 | 75.96 | 7.00 |
+| T2000 | 512 | 128 | 115.20 | 115.76 | 146.60 | 8.51 |
+| T2000 | 512 | 256 | 122.28 | 123.35 | 171.75 | 8.80 |
+| T2000 | 768 | 256 | 191.77 | 192.88 | 245.33 | 9.95 |
+
+The largest workload retained about 72 MiB of KV tensors and increased peak CUDA allocation by about 5 MiB. The CPU uses one trial per mode with eight PyTorch threads. The GPU uses the median of three trials per workload and mode for each timing metric. [Benchmark runner](scripts/bench_kv_cache.py)
 
 ```bash
 uv run python scripts/bench_kv_cache.py --device cpu --cpu-threads 8 --repeats 1

@@ -2,13 +2,15 @@
 
 Run with ``uv run python scripts/bench_kv_cache.py``. The timer covers prompt
 prefill and fixed-length greedy decoding. Model loading, prompt tokenization,
-and device warmup happen before timed trials.
+and device warmup happen before timed trials. Token latency is measured at
+first and last greedy token selection with a CPU clock or CUDA stream events.
 """
 
 import argparse
 import statistics
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +35,8 @@ PROMPT = (
 @dataclass(frozen=True)
 class Trial:
     seconds: float
+    ttft_ms: float
+    itl_ms: float | None
     peak_bytes: int | None
     cache_bytes: int
     generated_ids: tuple[int, ...]
@@ -44,11 +48,12 @@ def _generate(
     prompt_ids: torch.Tensor,
     output_tokens: int,
     use_cache: bool,
+    mark_token: Callable[[], None] | None = None,
 ) -> tuple[torch.Tensor, Cache | None]:
     input_ids = prompt_ids
     attention_mask = torch.ones_like(prompt_ids)
     cache = None
-    for _ in range(output_tokens):
+    for step in range(output_tokens):
         step_ids = input_ids if cache is None else input_ids[:, -1:]
         output = model(
             input_ids=step_ids,
@@ -58,6 +63,8 @@ def _generate(
         )
         cache = output.past_key_values
         next_id = output.logits[:, -1, :].argmax(dim=-1, keepdim=True)
+        if mark_token is not None and step in (0, output_tokens - 1):
+            mark_token()
         del output
         input_ids = torch.cat((input_ids, next_id), dim=-1)
         attention_mask = torch.cat((attention_mask, torch.ones_like(next_id)), dim=-1)
@@ -97,11 +104,34 @@ def _measure(
         torch.cuda.reset_peak_memory_stats(device)
     rss_reset = not cuda and _reset_rss_peak()
 
+    stream = torch.cuda.current_stream(device) if cuda else None
+    start_event = torch.cuda.Event(enable_timing=True) if cuda else None
+    token_events: list[torch.cuda.Event] = []
+    token_times: list[float] = []
+
+    def mark_token() -> None:
+        if stream is None:
+            token_times.append(time.perf_counter())
+        else:
+            event = torch.cuda.Event(enable_timing=True)
+            event.record(stream)
+            token_events.append(event)
+
+    if start_event is not None:
+        start_event.record(stream)
     start = time.perf_counter()
-    generated, cache = _generate(model, prompt_ids, output_tokens, use_cache)
+    generated, cache = _generate(model, prompt_ids, output_tokens, use_cache, mark_token)
     if cuda:
         torch.cuda.synchronize(device)
     seconds = time.perf_counter() - start
+
+    if start_event is not None:
+        first_ms = start_event.elapsed_time(token_events[0])
+        last_ms = start_event.elapsed_time(token_events[-1])
+    else:
+        first_ms = (token_times[0] - start) * 1000
+        last_ms = (token_times[-1] - start) * 1000
+    itl_ms = (last_ms - first_ms) / (output_tokens - 1) if output_tokens > 1 else None
 
     peak_bytes = torch.cuda.max_memory_allocated(device) if cuda else None
     if rss_reset:
@@ -119,11 +149,16 @@ def _measure(
         )
     elif cache is not None:
         raise RuntimeError("Uncached inference returned a cache")
-    return Trial(seconds, peak_bytes, cache_bytes, tuple(generated[0].tolist()))
+    return Trial(seconds, first_ms, itl_ms, peak_bytes, cache_bytes, tuple(generated[0].tolist()))
 
 
 def _format_mib(size: int | None) -> str:
     return "n/a" if size is None else f"{size / MIB:,.2f}"
+
+
+def _format_itl(trials: list[Trial]) -> str:
+    latencies = [trial.itl_ms for trial in trials if trial.itl_ms is not None]
+    return f"{statistics.median(latencies):.2f}" if latencies else "n/a"
 
 
 def _bench_device(
@@ -145,9 +180,10 @@ def _bench_device(
     print(f"\n{device_name} ({device}), {model.dtype}, {memory_metric}", flush=True)
     print(
         "| Input | Output | Uncached tok/s | Cached tok/s | Speedup | "
+        "Uncached TTFT (ms) | Cached TTFT (ms) | Uncached ITL (ms) | Cached ITL (ms) | "
         "Uncached peak MiB | Cached peak MiB | Peak delta MiB | KV MiB |"
     )
-    print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |", flush=True)
+    print("|" + " ---: |" * 13, flush=True)
 
     total_tokens = 0
     total_seconds = {False: 0.0, True: 0.0}
@@ -166,6 +202,9 @@ def _bench_device(
         uncached, cached = trials[False], trials[True]
         uncached_seconds = statistics.median(trial.seconds for trial in uncached)
         cached_seconds = statistics.median(trial.seconds for trial in cached)
+        uncached_ttft, cached_ttft = (
+            statistics.median(trial.ttft_ms for trial in mode) for mode in (uncached, cached)
+        )
         uncached_peak, cached_peak = (
             max((trial.peak_bytes for trial in mode if trial.peak_bytes is not None), default=None)
             for mode in (uncached, cached)
@@ -178,6 +217,7 @@ def _bench_device(
         print(
             f"| {input_tokens} | {output_tokens} | {output_tokens / uncached_seconds:.2f} | "
             f"{output_tokens / cached_seconds:.2f} | {uncached_seconds / cached_seconds:.2f}x | "
+            f"{uncached_ttft:.2f} | {cached_ttft:.2f} | {_format_itl(uncached)} | {_format_itl(cached)} | "
             f"{_format_mib(uncached_peak)} | {_format_mib(cached_peak)} | "
             f"{_format_mib(peak_delta)} | {_format_mib(cached[0].cache_bytes)} |",
             flush=True,
