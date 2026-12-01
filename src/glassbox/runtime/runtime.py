@@ -1,3 +1,4 @@
+import logging
 import time
 from dataclasses import dataclass
 
@@ -11,6 +12,7 @@ from glassbox.config import (
 
 from typing import Literal
 
+logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class CompletionResult:
@@ -34,6 +36,7 @@ class Runtime:
     def set_device(self, device: Device) -> None:
         #self.dtype = torch.float16 if device == "cuda" else torch.float32 # TODO optimize fp16 on quadro t2000
         self.device = device
+        logger.debug("Runtime: Device set to %s", device)
         
 
     def load(self, model_name: str) -> PreTrainedModel:
@@ -41,10 +44,13 @@ class Runtime:
         if self.model is not None and self.model_name == model_name:
             # if model already loaded on requested device
             if self._weights_are_placed():
+                logger.debug("Runtime: Model %s already loaded on device %s with dtype %s, reusing", model_name, self.device, self.dtype)
                 return self.model
+            
             started_at = time.perf_counter()
             # move weights to requested device
             self.model.to(device=self.device, dtype=self.dtype)
+            logger.debug("Runtime: Moved model %s to device %s with dtype %s", model_name, self.device, self.dtype)
             self.model_load_seconds = time.perf_counter() - started_at
             return self.model
 
@@ -52,6 +58,7 @@ class Runtime:
         model = AutoModelForCausalLM.from_pretrained(model_name, dtype=self.dtype).to(
             self.device
         )
+        logger.debug("Runtime: Loaded model %s on device %s with dtype %s", model_name, self.device, self.dtype)
         self.model = model
         self.model_name = model_name
         self.model_load_seconds = time.perf_counter() - started_at
@@ -70,6 +77,7 @@ class Runtime:
         """Return logits and device memory stats for the given inputs."""
         input_ids = input_ids.to(self.device)
         attention_mask = attention_mask.to(self.device)
+        logger.debug("Runtime: set input_ids and attention_mask to device %s", self.device)
 
         gpu_memory_allocated_mb = None
         gpu_peak_memory_allocated_mb = None
@@ -77,16 +85,20 @@ class Runtime:
 
         with torch.inference_mode():
             if self.device == "cuda":
+                logger.debug("Runtime: Resetting peak memory stats on CUDA device")
                 torch.cuda.reset_peak_memory_stats()
 
+            logger.debug("Runtime: Beginning forward pass on model %s", self.model_name)
             outputs = self.model(
                 input_ids=input_ids,
                 attention_mask=attention_mask,
                 past_key_values=past_key_values,
                 use_cache=True
             )
+            logger.debug("Runtime: Completed forward pass on model %s", self.model_name)
 
             if self.device == "cuda":
+                logger.debug("Runtime: Synchronizing CUDA device to measure memory usage")
                 torch.cuda.synchronize()
                 gpu_memory_allocated_mb = torch.cuda.memory_allocated() / (1024**2)
                 gpu_peak_memory_allocated_mb = torch.cuda.max_memory_allocated() / (1024**2)
@@ -105,3 +117,4 @@ class Runtime:
         self.model = None
         self.model_name = None
         self.model_load_seconds = None
+        logger.debug("Runtime: Unloaded model weights from device %s", self.device)

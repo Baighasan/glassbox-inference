@@ -1,9 +1,12 @@
+import logging
+import sys
 from unittest.mock import Mock
 
 import pytest
 import uvicorn
 
 from glassbox import main
+from glassbox.logging import ComponentFormatter
 
 
 @pytest.mark.parametrize(
@@ -40,3 +43,34 @@ def test_main_starts_uvicorn(
         glassbox_level or "INFO"
     )
     assert kwargs["log_level"] == uvicorn_level
+
+
+@pytest.mark.parametrize("is_terminal", [True, False])
+def test_component_log_colors(
+    monkeypatch: pytest.MonkeyPatch, is_terminal: bool
+) -> None:
+    monkeypatch.setattr(sys, "stderr", Mock(isatty=Mock(return_value=is_terminal)))
+    run = Mock()
+    monkeypatch.setattr(uvicorn, "run", run)
+
+    main([])
+
+    config = run.call_args.kwargs["log_config"]
+    [handler] = config["loggers"]["glassbox"]["handlers"]
+    formatter_config = config["formatters"][config["handlers"][handler]["formatter"]]
+    assert formatter_config["()"] == "glassbox.logging.ComponentFormatter"
+    formatter = ComponentFormatter(
+        fmt=formatter_config["fmt"], use_colors=formatter_config["use_colors"]
+    )
+
+    for prefix, color in [("Engine:", "\x1b[36m"), ("Runtime:", "\x1b[35m")]:
+        record = logging.LogRecord(
+            "glassbox", logging.DEBUG, __file__, 0, f"{prefix} Model %s", ("gpt2",),
+            None,
+        )
+        label = f"{color}{prefix}\x1b[0m" if is_terminal else prefix
+        output = formatter.format(record)
+        assert output.endswith(f"{label} Model gpt2")
+        assert record.message == f"{prefix} Model gpt2"
+        if not is_terminal:
+            assert "\x1b[" not in output

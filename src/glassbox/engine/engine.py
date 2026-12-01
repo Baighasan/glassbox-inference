@@ -66,11 +66,11 @@ class Engine:
         if self.tokenizer is None or self.tokenizer_name != model_name:
             self.tokenizer = AutoTokenizer.from_pretrained(model_name)
             self.tokenizer_name = model_name
-            logger.info(f"Tokenizer initialized for model: {model_name}")
+            logger.info(f"Engine: Tokenizer initialized for model: {model_name}")
 
         self.runtime.set_device(device)
         self.runtime.load(model_name)
-        logger.info("Runtime loaded model: %s on device: %s", model_name, device)
+        logger.info("Engine: Runtime loaded model: %s on device: %s", model_name, device)
 
         # initialize metric variables
         started_at = time.perf_counter()
@@ -79,6 +79,7 @@ class Engine:
         # tokenize the input, applying the chat template (if appropriate) and adding the generation prompt
         tokenized_input = None
         if self.tokenizer.chat_template: 
+            logger.debug("Engine: Using chat template for model %s", model_name)
             tokenized_input = self.tokenizer.apply_chat_template(
                 [{"role": "user", "content": text}],
                 tokenize=True,
@@ -87,6 +88,7 @@ class Engine:
                 return_tensors="pt"
             )
         else:
+            logger.debug("Engine: No chat template for model %s, tokenizing input directly", model_name)
             tokenized_input = self.tokenizer(
                 text,
                 return_tensors="pt",
@@ -96,6 +98,7 @@ class Engine:
         # get the input ids and attention mask
         input_ids = tokenized_input.input_ids
         attention_mask = tokenized_input.attention_mask
+        logger.debug("Engine: Tokenized input IDs for model %s: %s", model_name, input_ids.tolist())
 
         prompt_length = input_ids.shape[1]
 
@@ -108,20 +111,23 @@ class Engine:
         else:
             eos_ids = {int(token_id) for token_id in eos_id}
         
-        logger.debug("Input IDs for model %s: %s", model_name, input_ids.tolist())
-        logger.debug("eos_ids for model %s: %s", model_name, eos_ids)
+        logger.debug("Engine: eos_ids for model %s: %s", model_name, eos_ids)
         
         kv_cache: Cache | None = None
+        logger.debug("Engine: Initialized kv cache")
         
         # prefill the kv_cache with the prompt tokens
+        logger.debug("Engine: Prefilling kv_cache with prompt tokens")
         output = self.runtime.forward(input_ids, attention_mask, kv_cache)
         kv_cache = output.past_key_values
 
         # decode
         finish_reason: Literal["stop", "length"] = "length"
         first_token_at = last_token_at = started_at
+        logger.debug("Engine: Beginning decode loop")
         for step in range(max_tokens):
             logits = output.logits
+            logger.debug("Engine: Logits for step %d generated", step)
             
             if self.runtime.device == "cuda":
                 gpu_peak_memory_allocated_mb = (
@@ -132,6 +138,8 @@ class Engine:
 
             input_ids, attention_mask, step_token_id = self.select_and_append_next_token(input_ids, attention_mask, logits)
             token_id = step_token_id.item()
+            logger.debug("Engine: Selected token ID for step %d: %d", step, token_id)
+            
             if step == 0:
                 first_token_at = time.perf_counter()
 
@@ -143,18 +151,19 @@ class Engine:
                     finish_reason = "stop"
                 break
             
+            logger.debug("Engine: Forwarding token ID for step %d: %d", step, token_id)
             output = self.runtime.forward(step_token_id, attention_mask, kv_cache)
 
-        logger.info("Generation completed in %.2f seconds with finish reason: %s", time.perf_counter() - started_at, finish_reason)
+        logger.info("Engine: Generation completed in %.2f seconds with finish reason: %s", time.perf_counter() - started_at, finish_reason)
         # Return the generated tokens slicing off the prompt
         generated_ids = input_ids[:, prompt_length:]
         completion_token_ids = tuple(int(token_id) for token_id in generated_ids[0].tolist())
-        logger.debug("Generated token IDs: %s", completion_token_ids)
+        logger.debug("Engine: Generated token IDs: %s", completion_token_ids)
 
 
         # decode the generated ids
         generated_text = self.tokenizer.decode(generated_ids[0], skip_special_tokens=True)
-        logger.debug("Generated text: %s", generated_text)
+        logger.debug("Engine: Generated text: %s", generated_text)
 
         elapsed_seconds = time.perf_counter() - started_at
         completion_tokens = generated_ids.shape[1]

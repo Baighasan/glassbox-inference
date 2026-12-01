@@ -1,4 +1,5 @@
 import os
+import sys
 from argparse import ArgumentParser
 from collections.abc import Sequence
 from copy import deepcopy
@@ -17,8 +18,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     settings = load_settings()
 
     log_config = deepcopy(LOGGING_CONFIG)
+    log_config["formatters"]["glassbox"] = {
+        **log_config["formatters"]["default"],
+        "()": "glassbox.logging.ComponentFormatter",
+        "use_colors": sys.stderr.isatty(),
+    }
+    log_config["handlers"]["glassbox"] = {
+        **log_config["handlers"]["default"],
+        "formatter": "glassbox",
+    }
     log_config["loggers"]["glassbox"] = {
-        "handlers": ["default"],
+        "handlers": ["glassbox"],
         "level": settings.logging_level,
         "propagate": False,
     }
