@@ -93,12 +93,12 @@ A completion request can override the defaults with `device` and `max_tokens`.
 
 ## KV-cache benchmark
 
-The benchmark uses GPT‑2 in FP32 with batch size one across six workloads spanning 32–768 prompt tokens and 32–256 generated tokens. Each trial starts with loaded weights and tokenized inputs after warmup. Suite throughput is total generated tokens divided by total prefill and decode time.
+The benchmark uses GPT‑2 in FP32 with batch size one across six workloads spanning 32–768 prompt tokens and 32–256 generated tokens. Each trial starts with loaded weights and tokenized inputs after warmup. Suite throughput is total generated tokens divided by total prefill and decode time. Each latency column in the summary shows the median across the six workloads.
 
-| Device | Uncached tok/s | Cached tok/s | Speedup |
-| --- | ---: | ---: | ---: |
-| Intel Core i9‑9880H | 1.55 | 30.92 | **19.90×** |
-| NVIDIA Quadro T2000 | 6.23 | 109.18 | **17.52×** |
+| Device | Uncached tok/s | Cached tok/s | Speedup | Uncached TTFT (ms) | Cached TTFT (ms) | Uncached ITL (ms) | Cached ITL (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Intel Core i9‑9880H | 1.55 | 30.92 | **19.90×** | 469.65 | 359.57 | 506.81 | 29.96 |
+| NVIDIA Quadro T2000 | 6.23 | 109.18 | **17.52×** | 84.80 | 85.85 | 111.28 | 7.76 |
 
 Time to first token (TTFT) measures the time from the start of inference through selection of the first token. Average inter-token latency (ITL) divides the time from the first to the last token by the number of gaps between them. The CPU uses a wall clock and the GPU uses CUDA stream events for both latency metrics.
 
