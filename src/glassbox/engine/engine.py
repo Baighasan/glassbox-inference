@@ -74,7 +74,7 @@ class Engine:
         started_at = time.perf_counter()
         gpu_peak_memory_allocated_mb = None
 
-        # tokenize the input, applying the chat template and adding the generation prompt
+        # tokenize the input, applying the chat template (if appropriate) and adding the generation prompt
         tokenized_input = None
         if self.tokenizer.chat_template: 
             tokenized_input = self.tokenizer.apply_chat_template(
@@ -110,14 +110,17 @@ class Engine:
         logger.debug("eos_ids for model %s: %s", model_name, eos_ids)
         
         kv_cache: Cache | None = None
-        step_token_id: torch.Tensor | None = None
+        
+        # prefill the kv_cache with the prompt tokens
+        output = self.runtime.forward(input_ids, attention_mask, kv_cache)
+        kv_cache = output.past_key_values
+        
+        input_ids, attention_mask, step_token_id = self.select_and_append_next_token(input_ids, attention_mask, output.logits)
 
+        # decode
         finish_reason: Literal["stop", "length"] = "length"
-        for _ in range(max_tokens):
-            # get the logits for the input
-            step_input_ids = input_ids if kv_cache is None else input_ids[:, -1:]
-            output = self.runtime.forward(step_input_ids, attention_mask, kv_cache)
-            kv_cache = output.past_key_values
+        for _ in range(1, max_tokens):      # we start from one to account for prefill
+            output = self.runtime.forward(step_token_id, attention_mask, kv_cache)
 
             logits = output.logits
             if self.runtime.device == "cuda":
@@ -127,24 +130,7 @@ class Engine:
                     else output.gpu_peak_memory_allocated_mb
                 )
 
-            # Greedy decoding: take logits of the last token and select the highest value
-            step_token_id = torch.argmax(logits[:, -1, :], dim=-1, keepdim=True).to(input_ids.device)
-
-            # Append predicted token to the full sequence
-            input_ids = torch.cat([input_ids, step_token_id], dim=-1)
-
-            # Extend attention_mask by 1 to account for the new token
-            attention_mask = torch.cat(
-                [
-                    attention_mask,
-                    torch.ones(
-                        (attention_mask.shape[0], 1), 
-                        device=attention_mask.device,
-                        dtype=attention_mask.dtype
-                    )
-                ],
-                dim=-1,
-            )
+            input_ids, attention_mask, step_token_id = self.select_and_append_next_token(input_ids, attention_mask, logits)
 
             # An EOS token on the last allowed step finishes as stop.
             if step_token_id.item() in eos_ids:
@@ -178,7 +164,31 @@ class Engine:
             gpu_memory_reserved_mb=output.gpu_memory_reserved_mb,
         )
         return completion_result
+    
 
+    def select_and_append_next_token(self, input_ids: torch.Tensor, attention_mask: torch.Tensor, logits: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Select the next token from logits and append it to input_ids and attention_mask greedily"""
+        
+        # Greedy decoding: take logits of the last token and select the highest value
+        step_token_id = torch.argmax(logits[:, -1, :], dim=-1, keepdim=True).to(input_ids.device)
+        
+        # Append predicted token to the full sequence
+        input_ids = torch.cat([input_ids, step_token_id], dim=-1)
+        
+        # Extend attention_mask by 1 to account for the new token
+        attention_mask = torch.cat(
+            [
+                attention_mask,
+                torch.ones(
+                    (attention_mask.shape[0], 1), 
+                    device=attention_mask.device,
+                    dtype=attention_mask.dtype
+                )
+            ],
+            dim=-1,
+        )
+        return input_ids, attention_mask, step_token_id\
+            
     def shutdown(self) -> None:
         """Release the tokenizer and the runtime's weights."""
         self.tokenizer = None
