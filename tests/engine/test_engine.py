@@ -1,4 +1,6 @@
 import asyncio
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -202,23 +204,46 @@ def test_generate_times_first_and_final_tokens(
     assert 2 not in clock_read_steps
 
 
-def test_second_generate_reuses_the_tokenizer(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_second_generate_reuses_the_tokenizer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     tokenizer = FakeTokenizer([1], eos_token_id=None)
-    loads: list[str] = []
+    loads: list[tuple[str, str]] = []
 
-    def fake_from_pretrained(model_name: str) -> FakeTokenizer:
-        loads.append(model_name)
+    def fake_tokenizer(*, vocab: str, merges: str) -> FakeTokenizer:
+        loads.append((vocab, merges))
         return tokenizer
 
     monkeypatch.setattr(
-        "glassbox.engine.engine.AutoTokenizer.from_pretrained",
-        fake_from_pretrained,
+        "glassbox.engine.engine.GPT2Tokenizer",
+        fake_tokenizer,
     )
     runtime = FakeRuntime(next_ids=[2, 2])
+    runtime.model_files_directory = tmp_path
     engine = _engine(runtime)
 
     asyncio.run(engine.generate(model_name=DEFAULT_MODEL, text="Hello", max_tokens=1))
     asyncio.run(engine.generate(model_name=DEFAULT_MODEL, text="Hello", max_tokens=1))
 
-    assert loads == [DEFAULT_MODEL]
+    assert loads == [(str(tmp_path / "gpt2/vocab.json"), str(tmp_path / "gpt2/merges.txt"))]
     assert runtime.load_calls == 2
+
+
+def test_generate_loads_local_tokenizer_vocabulary(tmp_path: Path) -> None:
+    model_dir = tmp_path / "gpt2"
+    model_dir.mkdir()
+    (model_dir / "vocab.json").write_text(
+        json.dumps({"H": 0, "e": 1, "l": 2, "o": 3, "<|endoftext|>": 4})
+    )
+    (model_dir / "merges.txt").write_text("#version: 0.2\n")
+    runtime = FakeRuntime(next_ids=[2])
+    runtime.model_files_directory = tmp_path
+    engine = _engine(runtime)
+
+    result = asyncio.run(
+        engine.generate(model_name=DEFAULT_MODEL, text="Hello", max_tokens=1)
+    )
+
+    assert result.prompt_tokens == 5
+    assert result.generated_text == "l"
+    assert engine.tokenizer("Hello").input_ids == [0, 1, 2, 2, 3]
