@@ -7,6 +7,7 @@ import logging
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from glassbox.runtime.gpt2 import Gpt2
 
 import torch
 from huggingface_hub import hf_hub_download
@@ -34,7 +35,7 @@ class Runtime:
     """Owns model weights forward pass."""
 
     def __init__(self) -> None:
-        self.model: PreTrainedModel | None = None
+        self.model: Gpt2 | None = None
         self.model_name: str | None = None
         self.model_load_seconds: float | None = None
         self.device: Device = DEFAULT_DEVICE
@@ -47,13 +48,13 @@ class Runtime:
         
 
     def set_device(self, device: Device) -> None:
-        #self.dtype = torch.float16 if device == "cuda" else torch.float32 # TODO optimize fp16 on quadro t2000
+        #self.dtype = torch.float16 if device == "cuda" else torch.float32 # TODO optimize fp16 on quadro t2000, default to fp32 for now
         self.device = device
         logger.debug("Runtime: Device set to %s", device)
         
 
-    def load(self, model_name: str) -> GPT2LMHeadModel:
-        """Load weights for model_name, reusing them when that model is already resident."""
+    def load(self, model_name: str) -> Gpt2:
+        """Load weights for model_name, reusing them when that model is already resident (default gpt2 for now)."""
         if self.model is not None and self.model_name == model_name:
             # if model already loaded on requested device
             if self._weights_are_placed():
@@ -87,7 +88,7 @@ class Runtime:
         
         # instantiate model architecture
         logger.debug("Runtime: Instantiating model architecture for %s", model_name)
-        model = GPT2LMHeadModel(config)
+        model = Gpt2(config)
         
         # load weights / pretrained tensors
         logger.debug("Runtime: Loading model weights from %s", model_dir / "model.safetensors")
@@ -97,7 +98,7 @@ class Runtime:
         )
         
         # map checkpoints keys to model parameter names
-        expected_keys = model.state_dict().keys()
+        expected_keys = model.get_state_keys()
         
         logger.debug("Runtime: Mapping checkpoint keys to model parameter names")
         state_dict = {}
@@ -122,7 +123,7 @@ class Runtime:
         model.tie_weights()
         
         # move model to target device and dtype
-        model = model.to(device=self.device, dtype=self.dtype)
+        model.to(device=self.device, dtype=self.dtype)
         
         model.eval()  # set to evaluation mode
         
@@ -187,14 +188,6 @@ class Runtime:
         self.model_load_seconds = None
         logger.debug("Runtime: Unloaded model weights from device %s", self.device)
 
-    def _download_model_files_with_hf_hub(self, model_name: str) -> None:
-        """Download the given model from Hugging Face using the Hugging Face Hub."""
-        config_path = hf_hub_download(repo_id=model_name, filename="config.json")
-        weights_path = hf_hub_download(repo_id=model_name, filename="model.safetensors")
-
-        logger.debug(f"Config saved at: {config_path}")
-        logger.debug(f"Weights saved at: {weights_path}")
-    
     def _download_model_files(self, model_name:str, model_dir: Path) -> None:
         """Download the given model from Hugging Face manually using urllib.
 
@@ -219,3 +212,11 @@ class Runtime:
                 urllib.request.urlretrieve(url, dest_path)
             else:
                 logger.debug(f"Runtime: {filename} already exists.")
+
+    def _download_model_files_with_hf_hub(self, model_name: str) -> None:
+        """Download the given model from Hugging Face using the Hugging Face Hub."""
+        config_path = hf_hub_download(repo_id=model_name, filename="config.json")
+        weights_path = hf_hub_download(repo_id=model_name, filename="model.safetensors")
+
+        logger.debug(f"Config saved at: {config_path}")
+        logger.debug(f"Weights saved at: {weights_path}")

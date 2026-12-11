@@ -28,8 +28,8 @@ def _assert_greedy_matches(device: Device) -> None:
         assert tokenizer is not None
 
         prompt_ids = tokenizer(PROMPT, return_tensors="pt").input_ids.to(device)
-        # Cached greedy search is the reference. The engine recomputes the full sequence.
-        hf_ids = model.generate(
+        # Use the wrapped Hugging Face model as the generation reference.
+        hf_ids = model.model.generate(
             prompt_ids,
             max_new_tokens=MAX_NEW_TOKENS,
             do_sample=False,

@@ -208,9 +208,17 @@ def test_second_generate_reuses_the_tokenizer(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     tokenizer = FakeTokenizer([1], eos_token_id=None)
-    loads: list[tuple[str, str]] = []
+    vocab = {"H": 0, "e": 1, "He": 2}
+    merges = [("H", "e")]
+    model_dir = tmp_path / "gpt2"
+    model_dir.mkdir()
+    (model_dir / "vocab.json").write_text(json.dumps(vocab))
+    (model_dir / "merges.txt").write_text("#version: 0.2\n\nH e\n")
+    loads: list[tuple[dict[str, int], list[tuple[str, str]]]] = []
 
-    def fake_tokenizer(*, vocab: str, merges: str) -> FakeTokenizer:
+    def fake_tokenizer(
+        *, vocab: dict[str, int], merges: list[tuple[str, str]]
+    ) -> FakeTokenizer:
         loads.append((vocab, merges))
         return tokenizer
 
@@ -225,7 +233,8 @@ def test_second_generate_reuses_the_tokenizer(
     asyncio.run(engine.generate(model_name=DEFAULT_MODEL, text="Hello", max_tokens=1))
     asyncio.run(engine.generate(model_name=DEFAULT_MODEL, text="Hello", max_tokens=1))
 
-    assert loads == [(str(tmp_path / "gpt2/vocab.json"), str(tmp_path / "gpt2/merges.txt"))]
+    assert loads == [(vocab, merges)]
+    assert engine.tokenizer is tokenizer
     assert runtime.load_calls == 2
 
 
