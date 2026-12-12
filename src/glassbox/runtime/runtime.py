@@ -11,8 +11,7 @@ from glassbox.runtime.gpt2 import Gpt2
 
 import torch
 from huggingface_hub import hf_hub_download
-from safetensors.torch import load_file
-from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedModel, Cache
+from transformers import GPT2Config, Cache
 
 from glassbox.config import (
     DEFAULT_DEVICE,
@@ -79,7 +78,6 @@ class Runtime:
             logger.debug("Runtime: Model %s not found in cache, downloading from Hugging Face Hub", model_name)
             self._download_model_files(model_name, model_dir)
 
-        
         # read config
         logger.debug("Runtime: Loading model config from %s", model_dir / "config.json")
         config = GPT2Config.from_json_file(
@@ -88,50 +86,17 @@ class Runtime:
         
         # instantiate model architecture
         logger.debug("Runtime: Instantiating model architecture for %s", model_name)
-        model = Gpt2(config)
         
-        # load weights / pretrained tensors
-        logger.debug("Runtime: Loading model weights from %s", model_dir / "model.safetensors")
-        weights = load_file(
-            str(model_dir / "model.safetensors"),
-            device=self.device
-        )
+        model = Gpt2(config, model_dir)
         
-        # map checkpoints keys to model parameter names
-        expected_keys = model.get_state_keys()
-        
-        logger.debug("Runtime: Mapping checkpoint keys to model parameter names")
-        state_dict = {}
-        for name, tensor in weights.items():
-            if name not in expected_keys:
-                name = f"transformer.{name}"
-            
-            # skip legacy attention mask buffers if not expected
-            if name not in expected_keys and name.endswith((".attn.bias", ".attn.mask_bias")):
-                continue
-            
-            state_dict[name] = tensor
-            
-        # gpt2 shares embedding and output weights
-        if "lm_head.weight" not in state_dict:
-            state_dict["lm_head.weight"] = state_dict["transformer.wte.weight"]
-            
-        # populate model parameters
-        model.load_state_dict(state_dict, strict=True)
-        
-        # ensure weight sharing
-        model.tie_weights()
-        
-        # move model to target device and dtype
         model.to(device=self.device, dtype=self.dtype)
-        
-        model.eval()  # set to evaluation mode
+        model.eval() 
         
         self.model = model
         self.model_name = model_name
         self.model_load_seconds = time.perf_counter() - started_at
         
-        return model
+        return self.model
 
     def _weights_are_placed(self) -> bool:
         """Return whether the resident weights already use the selected device and dtype."""
