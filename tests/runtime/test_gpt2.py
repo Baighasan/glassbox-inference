@@ -1,0 +1,70 @@
+"""Compare the custom inference path with GPT-2 using tiny CPU weights."""
+
+from pathlib import Path
+
+import pytest
+import torch
+from transformers import GPT2Config, GPT2LMHeadModel
+
+from glassbox.runtime.gpt2 import Gpt2
+
+
+@pytest.fixture
+def model(monkeypatch: pytest.MonkeyPatch) -> Gpt2:
+    with torch.random.fork_rng():
+        torch.manual_seed(7)
+        config = GPT2Config(
+            vocab_size=41,
+            n_positions=32,
+            n_embd=24,
+            n_layer=2,
+            n_head=4,
+            bos_token_id=0,
+            eos_token_id=0,
+        )
+        config._attn_implementation = "eager"
+        reference = GPT2LMHeadModel(config).eval()
+    monkeypatch.setattr(Gpt2, "_load_gpt2", lambda self, model_dir: reference)
+    return Gpt2(config, Path("unused")).eval()
+
+
+@pytest.mark.parametrize("use_cache", [False, True])
+@pytest.mark.parametrize("masked", [False, True])
+def test_prefill_logits_match_reference(model: Gpt2, use_cache: bool, masked: bool) -> None:
+    input_ids = torch.tensor([[1, 7, 3, 12]])
+    attention_mask = torch.tensor([[1, 0, 1, 1]]) if masked else None
+    with torch.inference_mode():
+        actual = model(input_ids, attention_mask, use_cache=use_cache)
+        expected = model.model(
+            input_ids, attention_mask=attention_mask, use_cache=use_cache
+        )
+    torch.testing.assert_close(actual.logits, expected.logits, atol=1e-6, rtol=1e-5)
+    if use_cache:
+        assert actual.past_key_values.get_seq_length() == input_ids.shape[1]
+    else:
+        assert actual.past_key_values is None
+
+
+@pytest.mark.parametrize("chunk_size", [1, 2])
+@pytest.mark.parametrize("masked", [False, True])
+def test_cached_logits_match_full_sequence(model: Gpt2, chunk_size: int, masked: bool) -> None:
+    input_ids = torch.tensor([[1, 7, 3, 12, 9, 6, 8, 2]])
+    attention_mask = torch.ones_like(input_ids)
+    if masked:
+        attention_mask[:, 1] = 0
+    with torch.inference_mode():
+        cache = model(input_ids[:, :4], attention_mask[:, :4]).past_key_values
+        for start in range(4, input_ids.shape[1], chunk_size):
+            end = start + chunk_size
+            actual = model(
+                input_ids[:, start:end], attention_mask[:, :end], cache
+            )
+            expected = model.model(
+                input_ids[:, :end],
+                attention_mask=attention_mask[:, :end],
+                use_cache=False,
+            )
+            torch.testing.assert_close(
+                actual.logits, expected.logits[:, start:end], atol=1e-6, rtol=1e-5
+            )
+            assert actual.past_key_values.get_seq_length() == end
