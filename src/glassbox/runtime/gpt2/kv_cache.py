@@ -1,10 +1,10 @@
-import logging
-from safetensors.torch import load_file
 import torch
 
+
 class KVCache:
-    def __init__(self, num_layers: int = 12):
-        # layer index maps to value tensor
+    """Per-layer keys and values shaped (batch, heads, sequence, head_dim)."""
+
+    def __init__(self, num_layers: int = 12) -> None:
         self.k_cache: list[torch.Tensor | None] = [None] * num_layers
         self.v_cache: list[torch.Tensor | None] = [None] * num_layers
         

@@ -7,7 +7,9 @@ from typing import Literal
 from pathlib import Path
 
 import torch
-from transformers import GPT2Tokenizer, PreTrainedTokenizerBase, Cache
+from transformers import GPT2Tokenizer, PreTrainedTokenizerBase
+
+from glassbox.runtime.gpt2.kv_cache import KVCache
 
 from glassbox.config import (
     DEFAULT_DEVICE,
@@ -130,7 +132,7 @@ class Engine:
         
         logger.debug("Engine: eos_ids for model %s: %s", model_name, eos_ids)
         
-        kv_cache: Cache | None = None
+        kv_cache: KVCache | None = None
         logger.debug("Engine: Initialized kv cache")
         
         # prefill the kv_cache with the prompt tokens

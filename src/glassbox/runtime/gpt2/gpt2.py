@@ -2,7 +2,7 @@ import logging
 from safetensors.torch import load_file
 import torch
 import math
-from transformers import Cache, GPT2Config, GPT2LMHeadModel
+from transformers import GPT2Config, GPT2LMHeadModel
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,9 +70,6 @@ class Gpt2(torch.nn.Module):
         ) -> CompletionResult:
         """Custom forward pass implementation. Returns logits as a tensor."""
         if use_cache and past_key_values is None:
-            # past_key_values = DynamicCache(
-            #     config=self.model.config
-            # )
             past_key_values = KVCache(num_layers=self.config.n_layer)
         
         if not use_cache:
@@ -177,10 +174,3 @@ class Gpt2(torch.nn.Module):
             logits=logits,
             past_key_values=past_key_values
         )
-        
-        # return self.model(
-        #     input_ids=input_ids,
-        #     attention_mask=attention_mask,
-        #     past_key_values=past_key_values,
-        #     use_cache=use_cache
-        # )

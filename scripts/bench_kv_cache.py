@@ -16,9 +16,11 @@ from pathlib import Path
 
 import torch
 import transformers
-from transformers import AutoTokenizer, Cache, PreTrainedModel
+from transformers import AutoTokenizer
 
 from glassbox.config import DEFAULT_MODEL, Device
+from glassbox.runtime.gpt2.gpt2 import Gpt2
+from glassbox.runtime.gpt2.kv_cache import KVCache
 from glassbox.runtime.runtime import Runtime
 
 
@@ -44,12 +46,12 @@ class Trial:
 
 @torch.inference_mode()
 def _generate(
-    model: PreTrainedModel,
+    model: Gpt2,
     prompt_ids: torch.Tensor,
     output_tokens: int,
     use_cache: bool,
     mark_token: Callable[[], None] | None = None,
-) -> tuple[torch.Tensor, Cache | None]:
+) -> tuple[torch.Tensor, KVCache | None]:
     input_ids = prompt_ids
     attention_mask = torch.ones_like(prompt_ids)
     cache = None
@@ -92,7 +94,7 @@ def _rss_peak_bytes() -> int | None:
 
 
 def _measure(
-    model: PreTrainedModel,
+    model: Gpt2,
     prompt_ids: torch.Tensor,
     output_tokens: int,
     use_cache: bool,
@@ -144,8 +146,9 @@ def _measure(
             raise RuntimeError("Cached inference returned an unexpected cache length")
         cache_bytes = sum(
             tensor.numel() * tensor.element_size()
-            for layer in cache.layers
-            for tensor in (layer.keys, layer.values)
+            for tensors in (cache.k_cache, cache.v_cache)
+            for tensor in tensors
+            if tensor is not None
         )
     elif cache is not None:
         raise RuntimeError("Uncached inference returned a cache")
@@ -177,7 +180,7 @@ def _bench_device(
 
     device_name = torch.cuda.get_device_name() if device == "cuda" else "CPU"
     memory_metric = "CUDA peak allocated" if device == "cuda" else "CPU peak RSS"
-    print(f"\n{device_name} ({device}), {model.dtype}, {memory_metric}", flush=True)
+    print(f"\n{device_name} ({device}), {next(model.parameters()).dtype}, {memory_metric}", flush=True)
     print(
         "| Input | Output | Uncached tok/s | Cached tok/s | Speedup | "
         "Uncached TTFT (ms) | Cached TTFT (ms) | Uncached ITL (ms) | Cached ITL (ms) | "

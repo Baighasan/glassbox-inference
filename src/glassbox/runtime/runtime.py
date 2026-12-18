@@ -1,5 +1,4 @@
 import os
-from typing import Any
 import urllib.request
 
 import logging
@@ -10,12 +9,13 @@ from glassbox.runtime.gpt2.gpt2 import Gpt2
 
 import torch
 from huggingface_hub import hf_hub_download
-from transformers import GPT2Config, Cache
+from transformers import GPT2Config
 
 from glassbox.config import (
     DEFAULT_DEVICE,
     Device,
 )
+from glassbox.runtime.gpt2.kv_cache import KVCache
 
 
 logger = logging.getLogger(__name__)
@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class CompletionResult:
     logits: torch.Tensor
-    past_key_values: Cache
+    past_key_values: KVCache | None
     gpu_memory_allocated_mb: float | None
     gpu_peak_memory_allocated_mb: float | None
     gpu_memory_reserved_mb: float | None
@@ -46,7 +46,6 @@ class Runtime:
         
 
     def set_device(self, device: Device) -> None:
-        #self.dtype = torch.float16 if device == "cuda" else torch.float32 # TODO optimize fp16 on quadro t2000, default to fp32 for now
         self.device = device
         logger.debug("Runtime: Device set to %s", device)
         
@@ -106,7 +105,7 @@ class Runtime:
             return False
         return parameter.device.type == self.device and parameter.dtype == self.dtype
 
-    def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor, past_key_values: Cache | None) -> CompletionResult:
+    def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor, past_key_values: KVCache | None) -> CompletionResult:
         """Return logits and device memory stats for the given inputs."""
         input_ids = input_ids.to(self.device)
         attention_mask = attention_mask.to(self.device)
