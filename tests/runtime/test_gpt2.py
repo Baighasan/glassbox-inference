@@ -6,7 +6,7 @@ import pytest
 import torch
 from transformers import GPT2Config, GPT2LMHeadModel
 
-from glassbox.runtime.gpt2 import Gpt2
+from glassbox.runtime.gpt2.gpt2 import Gpt2
 
 
 @pytest.fixture

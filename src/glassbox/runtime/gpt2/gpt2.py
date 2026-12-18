@@ -2,7 +2,7 @@ import logging
 from safetensors.torch import load_file
 import torch
 import math
-from transformers import Cache, DynamicCache, GPT2Config, GPT2LMHeadModel
+from transformers import Cache, GPT2Config, GPT2LMHeadModel
 
 from dataclasses import dataclass
 from pathlib import Path

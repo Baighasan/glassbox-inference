@@ -1,5 +1,4 @@
 import os
-import json
 from typing import Any
 import urllib.request
 
@@ -7,7 +6,7 @@ import logging
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from glassbox.runtime.gpt2 import Gpt2
+from glassbox.runtime.gpt2.gpt2 import Gpt2
 
 import torch
 from huggingface_hub import hf_hub_download
