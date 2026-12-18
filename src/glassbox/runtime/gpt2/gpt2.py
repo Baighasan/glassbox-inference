@@ -7,41 +7,14 @@ from transformers import Cache, GPT2Config, GPT2LMHeadModel
 from dataclasses import dataclass
 from pathlib import Path
 
+from glassbox.runtime.gpt2.kv_cache import KVCache
+
 logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class CompletionResult:
     logits: torch.Tensor
-    past_key_values: Cache
-    
-class KVCache:
-    def __init__(self, num_layers: int = 12):
-        # layer index maps to value tensor
-        self.k_cache: list[torch.Tensor | None] = [None] * num_layers
-        self.v_cache: list[torch.Tensor | None] = [None] * num_layers
-        
-    def update(
-        self,
-        key: torch.Tensor,
-        value: torch.Tensor,
-        layer_idx: int
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        if self.k_cache[layer_idx] is None:
-            self.k_cache[layer_idx] = key
-        else:
-            self.k_cache[layer_idx] = torch.concat([self.k_cache[layer_idx], key], dim=2)
-        
-        if self.v_cache[layer_idx] is None:
-            self.v_cache[layer_idx] = value
-        else:
-            self.v_cache[layer_idx] = torch.concat([self.v_cache[layer_idx], value], dim=2)
-        
-        return (self.k_cache[layer_idx], self.v_cache[layer_idx])
-    
-    def get_seq_length(self, layer_idx: int = 0) -> int:
-        cached_key = self.k_cache[layer_idx]
-        return cached_key.size(-2) if cached_key is not None else 0
-
+    past_key_values: KVCache | None
 
 class Gpt2(torch.nn.Module):
     def __init__(self, config: GPT2Config, model_dir: Path) -> None:
@@ -100,7 +73,7 @@ class Gpt2(torch.nn.Module):
             # past_key_values = DynamicCache(
             #     config=self.model.config
             # )
-            past_key_values = KVCache()
+            past_key_values = KVCache(num_layers=self.config.n_layer)
         
         if not use_cache:
             past_key_values = None
@@ -150,6 +123,7 @@ class Gpt2(torch.nn.Module):
             attention_scores = query @ key.transpose(-1, -2)
             attention_scores /= math.sqrt(head_dim)         # keep spread from getting too wide
             
+            # apply diagonal casual mask to prevent peeking into future
             key_length = key.shape[-2]
             casual_mask = torch.triu(
                 torch.ones(
@@ -160,13 +134,21 @@ class Gpt2(torch.nn.Module):
                 diagonal=past_length + 1
             )
             attention_scores = attention_scores.masked_fill(casual_mask, float('-inf'))
+            
+            # apply attention mask for padding tokens
             if attention_mask is not None:
                 attention_scores = attention_scores.masked_fill(
                     attention_mask[:, None, None, :] == 0,
                     float("-inf")
                 )
+                
+            # apply mask for fully masked row
+            fully_masked = torch.isneginf(attention_scores).all(dim=-1, keepdim=True)
+            safe_scores = attention_scores.masked_fill(fully_masked, 0.0)
             
-            attention_weights = torch.softmax(attention_scores, dim=-1)
+            attention_weights = torch.softmax(safe_scores, dim=-1)
+            
+            attention_weights = attention_weights.masked_fill(fully_masked, 0.0)
 
             attention_output = attention_weights @ value
             attention_output = attention_output.transpose(1, 2)
