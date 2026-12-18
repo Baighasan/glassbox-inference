@@ -13,6 +13,35 @@ logger = logging.getLogger(__name__)
 class CompletionResult:
     logits: torch.Tensor
     past_key_values: Cache
+    
+class KVCache:
+    def __init__(self, num_layers: int = 12):
+        # layer index maps to value tensor
+        self.k_cache: list[torch.Tensor | None] = [None] * num_layers
+        self.v_cache: list[torch.Tensor | None] = [None] * num_layers
+        
+    def update(
+        self,
+        key: torch.Tensor,
+        value: torch.Tensor,
+        layer_idx: int
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        if self.k_cache[layer_idx] is None:
+            self.k_cache[layer_idx] = key
+        else:
+            self.k_cache[layer_idx] = torch.concat([self.k_cache[layer_idx], key], dim=2)
+        
+        if self.v_cache[layer_idx] is None:
+            self.v_cache[layer_idx] = value
+        else:
+            self.v_cache[layer_idx] = torch.concat([self.v_cache[layer_idx], value], dim=2)
+        
+        return (self.k_cache[layer_idx], self.v_cache[layer_idx])
+    
+    def get_seq_length(self, layer_idx: int = 0) -> int:
+        cached_key = self.k_cache[layer_idx]
+        return cached_key.size(-2) if cached_key is not None else 0
+
 
 class Gpt2(torch.nn.Module):
     def __init__(self, config: GPT2Config, model_dir: Path) -> None:
@@ -63,14 +92,15 @@ class Gpt2(torch.nn.Module):
             self, 
             input_ids: torch.LongTensor | None,
             attention_mask: torch.LongTensor = None, 
-            past_key_values: Cache = None,
+            past_key_values: KVCache | None = None,
             use_cache: bool = True
         ) -> CompletionResult:
         """Custom forward pass implementation. Returns logits as a tensor."""
         if use_cache and past_key_values is None:
-            past_key_values = DynamicCache(
-                config=self.model.config
-            )
+            # past_key_values = DynamicCache(
+            #     config=self.model.config
+            # )
+            past_key_values = KVCache()
         
         if not use_cache:
             past_key_values = None
@@ -100,7 +130,7 @@ class Gpt2(torch.nn.Module):
         
         for layer_idx, block in enumerate(self.model.transformer.h):
             # attention layer
-            normalized_states = block.ln_1(hidden_states)
+            normalized_states = block.ln_1(hidden_states)       # subtract each number by mean and divide by variance
             
             qkv = block.attn.c_attn(normalized_states)
             query, key, value = qkv.split(n_embd, dim=-1)
@@ -118,7 +148,7 @@ class Gpt2(torch.nn.Module):
                 )
             
             attention_scores = query @ key.transpose(-1, -2)
-            attention_scores /= math.sqrt(head_dim)
+            attention_scores /= math.sqrt(head_dim)         # keep spread from getting too wide
             
             key_length = key.shape[-2]
             casual_mask = torch.triu(
