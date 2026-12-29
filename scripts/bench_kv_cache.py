@@ -1,4 +1,4 @@
-"""Benchmark GPT-2 greedy inference with and without a dynamic KV cache. (AI Generated)
+"""Benchmark GPT-2 greedy inference with and without the production KV cache. (AI Generated)
 
 Run with ``uv run python scripts/bench_kv_cache.py``. The timer covers prompt
 prefill and fixed-length greedy decoding. Model loading, prompt tokenization,
@@ -42,6 +42,41 @@ class Trial:
     peak_bytes: int | None
     cache_bytes: int
     generated_ids: tuple[int, ...]
+    cache_allocated_bytes: int = 0
+
+
+class DynamicKVCache:
+    """Historical concatenating cache from e46d3dc, for benchmarks only."""
+
+    def __init__(self, num_layers: int) -> None:
+        self.k_cache: list[torch.Tensor | None] = [None] * num_layers
+        self.v_cache: list[torch.Tensor | None] = [None] * num_layers
+
+    def update(
+        self, key: torch.Tensor, value: torch.Tensor, layer_idx: int
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        for tensors, incoming in ((self.k_cache, key), (self.v_cache, value)):
+            previous = tensors[layer_idx]
+            tensors[layer_idx] = (
+                incoming if previous is None
+                else torch.concat([previous, incoming], dim=2)
+            )
+        return self.k_cache[layer_idx], self.v_cache[layer_idx]
+
+    def get_seq_length(self, layer_idx: int = 0) -> int:
+        key = self.k_cache[layer_idx]
+        return key.size(2) if key is not None else 0
+
+
+def _cache_storage_bytes(cache: KVCache | DynamicKVCache) -> int:
+    """Count unique backing storage, including any retained QKV views."""
+    storages = {}
+    for tensors in (cache.k_cache, cache.v_cache):
+        for tensor in tensors:
+            if tensor is not None:
+                storage = tensor.untyped_storage()
+                storages[storage.data_ptr()] = storage.nbytes()
+    return sum(storages.values())
 
 
 @torch.inference_mode()
@@ -51,12 +86,16 @@ def _generate(
     output_tokens: int,
     use_cache: bool,
     mark_token: Callable[[], None] | None = None,
-) -> tuple[torch.Tensor, KVCache | None]:
+    cache_mode: str = "static",
+) -> tuple[torch.Tensor, KVCache | DynamicKVCache | None]:
     input_ids = prompt_ids
     attention_mask = torch.ones_like(prompt_ids)
-    cache = None
+    cache = (
+        DynamicKVCache(model.config.n_layer)
+        if use_cache and cache_mode == "dynamic" else None
+    )
     for step in range(output_tokens):
-        step_ids = input_ids if cache is None else input_ids[:, -1:]
+        step_ids = input_ids if step == 0 or cache is None else input_ids[:, -1:]
         output = model(
             input_ids=step_ids,
             attention_mask=attention_mask,
@@ -98,6 +137,7 @@ def _measure(
     prompt_ids: torch.Tensor,
     output_tokens: int,
     use_cache: bool,
+    cache_mode: str = "static",
 ) -> Trial:
     device = prompt_ids.device
     cuda = device.type == "cuda"
@@ -122,7 +162,9 @@ def _measure(
     if start_event is not None:
         start_event.record(stream)
     start = time.perf_counter()
-    generated, cache = _generate(model, prompt_ids, output_tokens, use_cache, mark_token)
+    generated, cache = _generate(
+        model, prompt_ids, output_tokens, use_cache, mark_token, cache_mode
+    )
     if cuda:
         torch.cuda.synchronize(device)
     seconds = time.perf_counter() - start
@@ -145,14 +187,19 @@ def _measure(
         if cache is None or cache.get_seq_length() != expected_cache_length:
             raise RuntimeError("Cached inference returned an unexpected cache length")
         cache_bytes = sum(
-            tensor.numel() * tensor.element_size()
+            tensor.shape[0] * tensor.shape[1] * expected_cache_length
+            * tensor.shape[3] * tensor.element_size()
             for tensors in (cache.k_cache, cache.v_cache)
             for tensor in tensors
             if tensor is not None
         )
     elif cache is not None:
         raise RuntimeError("Uncached inference returned a cache")
-    return Trial(seconds, first_ms, itl_ms, peak_bytes, cache_bytes, tuple(generated[0].tolist()))
+    return Trial(
+        seconds, first_ms, itl_ms, peak_bytes, cache_bytes,
+        tuple(generated[0].tolist()),
+        _cache_storage_bytes(cache) if cache is not None else 0,
+    )
 
 
 def _format_mib(size: int | None) -> str:
