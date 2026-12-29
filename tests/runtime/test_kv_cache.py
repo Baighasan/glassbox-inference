@@ -5,17 +5,23 @@ from glassbox.runtime.gpt2.kv_cache import KVCache
 
 
 def test_cache_starts_empty() -> None:
-    cache = KVCache(num_layers=3)
+    cache = KVCache(
+        num_layers=3, batch_size=1, num_heads=2, max_seq_len=3,
+        head_dim=4, dtype=torch.float32, device=torch.device("cpu"),
+    )
 
-    assert cache.k_cache == [None, None, None]
-    assert cache.v_cache == [None, None, None]
+    assert len(cache.k_cache) == len(cache.v_cache) == 3
+    assert all(t.shape == (1, 2, 3, 4) for t in cache.k_cache + cache.v_cache)
     assert cache.get_seq_length() == 0
     assert all(cache.get_seq_length(layer) == 0 for layer in range(3))
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 def test_updates_preserve_prefix_and_append_on_sequence_axis(dtype: torch.dtype) -> None:
-    cache = KVCache(num_layers=2)
+    cache = KVCache(
+        num_layers=2, batch_size=2, num_heads=3, max_seq_len=6,
+        head_dim=4, dtype=dtype, device=torch.device("cpu"),
+    )
     keys = torch.arange(48, dtype=dtype).reshape(2, 3, 2, 4)
     values = keys + 100
 
@@ -34,18 +40,22 @@ def test_updates_preserve_prefix_and_append_on_sequence_axis(dtype: torch.dtype)
 
         torch.testing.assert_close(actual_keys, expected_keys)
         torch.testing.assert_close(actual_values, expected_values)
-        assert actual_keys is cache.k_cache[0]
-        assert actual_values is cache.v_cache[0]
+        assert actual_keys.data_ptr() == cache.k_cache[0].data_ptr()
+        assert actual_values.data_ptr() == cache.v_cache[0].data_ptr()
         assert cache.get_seq_length() == expected_keys.shape[2]
 
-    assert cache.k_cache[1] is None
-    assert cache.v_cache[1] is None
     assert cache.get_seq_length(1) == 0
 
 
 def test_layers_and_cache_instances_are_independent() -> None:
-    cache = KVCache(num_layers=2)
-    other = KVCache(num_layers=2)
+    cache = KVCache(
+        num_layers=2, batch_size=1, num_heads=2, max_seq_len=3,
+        head_dim=4, dtype=torch.float32, device=torch.device("cpu"),
+    )
+    other = KVCache(
+        num_layers=2, batch_size=1, num_heads=2, max_seq_len=3,
+        head_dim=4, dtype=torch.float32, device=torch.device("cpu"),
+    )
     keys = torch.ones(1, 2, 3, 4)
     values = keys * 2
     cache.update(keys, values, layer_idx=1)
@@ -55,5 +65,4 @@ def test_layers_and_cache_instances_are_independent() -> None:
     assert cache.get_seq_length(1) == 3
     torch.testing.assert_close(cache.k_cache[1], keys)
     torch.testing.assert_close(cache.v_cache[1], values)
-    assert other.k_cache == [None, None]
-    assert other.v_cache == [None, None]
+    assert all(other.get_seq_length(layer) == 0 for layer in range(2))

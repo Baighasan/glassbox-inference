@@ -4,20 +4,24 @@ import torch
 class KVCache:
     """Per-layer keys and values shaped (batch, heads, sequence, head_dim)."""
 
-    def __init__(self, num_layers: int = 12) -> None:
-        batch_size = 1
-        num_heads = 12
-        max_seq_len = 512
-        head_dim = 64
-        
+    def __init__(
+        self,
+        num_layers,
+        batch_size: int,
+        num_heads: int,
+        max_seq_len: int,
+        head_dim: int,
+        dtype: torch.dtype,
+        device: torch.device,
+    ) -> None:
         shape = (batch_size, num_heads, max_seq_len, head_dim)
         
         self.k_cache = [
-            torch.empty(shape, dtype=torch.float32, device="cuda")
+            torch.empty(shape, dtype=dtype, device=device)
             for _ in range(num_layers)
         ]
         self.v_cache = [
-            torch.empty(shape, dtype=torch.float32, device="cuda")
+            torch.empty(shape, dtype=dtype, device=device)
             for _ in range(num_layers)
         ]
         self.seq_lengths = [0] * num_layers

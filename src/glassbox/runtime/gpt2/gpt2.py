@@ -70,7 +70,15 @@ class Gpt2(torch.nn.Module):
         ) -> CompletionResult:
         """Custom forward pass implementation. Returns logits as a tensor."""
         if use_cache and past_key_values is None:
-            past_key_values = KVCache(num_layers=self.config.n_layer)
+            past_key_values = KVCache(
+                num_layers=self.config.n_layer,
+                batch_size=input_ids.shape[0],
+                num_heads=self.config.n_head,
+                max_seq_len=self.config.n_positions,
+                head_dim=self.config.n_embd // self.config.n_head,
+                dtype=self.model.transformer.wte.weight.dtype,
+                device=self.model.transformer.wte.weight.device,
+            )
         
         if not use_cache:
             past_key_values = None
