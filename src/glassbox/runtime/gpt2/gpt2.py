@@ -89,6 +89,9 @@ class Gpt2(torch.nn.Module):
             device=input_ids.device
         )
         
+        if past_length + seq_len > self.config.n_positions:
+            raise ValueError("Model context length exceeded")
+        
         position_embeddings = self.model.transformer.wpe(position_ids)
         
         hidden_states = token_embeddings + position_embeddings

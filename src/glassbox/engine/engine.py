@@ -172,6 +172,7 @@ class Engine:
             
             logger.debug("Engine: Forwarding token ID for step %d: %d", step, token_id)
             output = self.runtime.forward(step_token_id, attention_mask, kv_cache)
+            kv_cache = output.past_key_values
 
         logger.info("Engine: Generation completed in %.2f seconds with finish reason: %s", time.perf_counter() - started_at, finish_reason)
         # Return the generated tokens slicing off the prompt
