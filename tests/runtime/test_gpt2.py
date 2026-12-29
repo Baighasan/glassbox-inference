@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 import torch
-from transformers import GPT2Config, GPT2LMHeadModel
+from transformers import DynamicCache, GPT2Config, GPT2LMHeadModel
 
 from glassbox.runtime.gpt2.gpt2 import Gpt2
 
@@ -47,19 +47,33 @@ def test_prefill_logits_match_reference(model: Gpt2, use_cache: bool, masked: bo
 
 @pytest.mark.parametrize("chunk_size", [1, 2])
 @pytest.mark.parametrize("masked", [False, True])
-def test_cached_logits_match_full_sequence(model: Gpt2, chunk_size: int, masked: bool) -> None:
+def test_static_dynamic_and_uncached_logits_match(
+    model: Gpt2, chunk_size: int, masked: bool,
+) -> None:
     input_ids = torch.tensor([[1, 7, 3, 12, 9, 6, 8, 2]])
     attention_mask = torch.ones_like(input_ids)
     if masked:
         attention_mask[:, 1] = 0
     with torch.inference_mode():
-        cache = model(input_ids[:, :4], attention_mask[:, :4]).past_key_values
-        for start in range(4, input_ids.shape[1], chunk_size):
-            end = start + chunk_size
+        cache = None
+        dynamic_cache = DynamicCache(config=model.config)
+        chunks = [(0, 4)] + [
+            (start, start + chunk_size)
+            for start in range(4, input_ids.shape[1], chunk_size)
+        ]
+        for start, end in chunks:
             actual = model(
                 input_ids[:, start:end], attention_mask[:, :end], cache
             )
-            expected = model.model(
+            cache = actual.past_key_values
+            dynamic = model.model(
+                input_ids[:, start:end],
+                attention_mask=attention_mask[:, :end],
+                past_key_values=dynamic_cache,
+                use_cache=True,
+            )
+            dynamic_cache = dynamic.past_key_values
+            expected = model(
                 input_ids[:, :end],
                 attention_mask=attention_mask[:, :end],
                 use_cache=False,
@@ -67,4 +81,9 @@ def test_cached_logits_match_full_sequence(model: Gpt2, chunk_size: int, masked:
             torch.testing.assert_close(
                 actual.logits, expected.logits[:, start:end], atol=1e-6, rtol=1e-5
             )
+            torch.testing.assert_close(
+                actual.logits, dynamic.logits, atol=1e-6, rtol=1e-5
+            )
             assert actual.past_key_values.get_seq_length() == end
+            assert dynamic_cache.get_seq_length() == end
+            assert expected.past_key_values is None
