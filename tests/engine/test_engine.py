@@ -51,7 +51,7 @@ class FakeRuntime:
     def load(self, model_name: str) -> object:
         self.load_calls += 1
         self.model_name = model_name
-        self.model = object()
+        self.model = SimpleNamespace(config=SimpleNamespace(n_positions=512))
         self.model_load_seconds = 0.1
         return self.model
 
@@ -95,6 +95,33 @@ def test_generate_rejects_unsupported_model_before_load() -> None:
         asyncio.run(engine.generate(model_name="other-model", text="Hello"))
 
     assert runtime.load_calls == 0
+
+
+@pytest.mark.parametrize("prompt_length", [449, 500, 513])
+def test_generate_rejects_excessive_budget_before_prefill(prompt_length: int) -> None:
+    runtime = FakeRuntime(next_ids=[7])
+    engine = _engine(runtime)
+    engine.tokenizer = FakeTokenizer([1] * prompt_length, eos_token_id=7)  # type: ignore[assignment]
+    engine.tokenizer_name = DEFAULT_MODEL
+
+    with pytest.raises(ValueError, match="exceed model context length"):
+        asyncio.run(engine.generate(model_name=DEFAULT_MODEL, text="Hello", max_tokens=64))
+
+    assert runtime.forward_calls == 0
+
+
+def test_generate_accepts_budget_at_context_limit() -> None:
+    runtime = FakeRuntime(next_ids=[7] * 64)
+    engine = _engine(runtime)
+    engine.tokenizer = FakeTokenizer([1] * 448, eos_token_id=None)  # type: ignore[assignment]
+    engine.tokenizer_name = DEFAULT_MODEL
+
+    result = asyncio.run(
+        engine.generate(model_name=DEFAULT_MODEL, text="Hello", max_tokens=64)
+    )
+
+    assert result.prompt_tokens + result.completion_tokens == 512
+    assert runtime.forward_calls == 64
 
 
 def test_greedy_appends_argmax_and_drops_the_prompt() -> None:

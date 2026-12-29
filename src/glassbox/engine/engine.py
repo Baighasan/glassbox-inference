@@ -67,7 +67,7 @@ class Engine:
             raise UnsupportedModelError(model_name)
 
         self.runtime.set_device(device)
-        self.runtime.load(model_name)
+        model = self.runtime.load(model_name)
         logger.info("Engine: Runtime loaded model: %s on device: %s", model_name, device)
 
         # check if tokenizer is already initialized (assuming gpt2 for now)
@@ -120,6 +120,11 @@ class Engine:
         logger.debug("Engine: Tokenized input IDs for model %s: %s", model_name, input_ids.tolist())
 
         prompt_length = input_ids.shape[1]
+        if prompt_length + max_tokens > model.config.n_positions:
+            raise ValueError(
+                f"Prompt tokens ({prompt_length}) plus requested generated tokens "
+                f"({max_tokens}) exceed model context length ({model.config.n_positions})"
+            )
 
         # None means this tokenizer has no stop id. Integers and lists both occur.
         eos_id = self.tokenizer.eos_token_id
