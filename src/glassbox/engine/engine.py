@@ -7,7 +7,7 @@ from typing import Literal
 from pathlib import Path
 
 import torch
-from transformers import GPT2Tokenizer, PreTrainedTokenizerBase
+from transformers import AutoTokenizer, PreTrainedTokenizerBase
 
 from glassbox.runtime.gpt2.kv_cache import KVCache
 
@@ -70,23 +70,23 @@ class Engine:
         model = self.runtime.load(model_name)
         logger.info("Engine: Runtime loaded model: %s on device: %s", model_name, device)
 
-        # check if tokenizer is already initialized (assuming gpt2 for now)
+        # check if tokenizer is already initialized
         if self.tokenizer is None or self.tokenizer_name != model_name:
             model_dir = Path(f"{self.runtime.model_files_directory}/{model_name.partition('/')[2]}").expanduser()
             
-            # read vocab and merges file - cant send file directly into tokenizer initialization as that path is depricated
-            with open(model_dir / "vocab.json", "r") as file:
-                vocab = json.load(file)
-            with open(model_dir / "merges.txt", "r") as file:
-                merges = [
-                    tuple(line.split())
-                    for line in file
-                    if line.strip() and not line.startswith("#")
-                ]
+            # # read vocab and merges file - cant send file directly into tokenizer initialization as that path is depricated
+            # with open(model_dir / "vocab.json", "r") as file:
+            #     vocab = json.load(file)
+            # with open(model_dir / "merges.txt", "r") as file:
+            #     merges = [
+            #         tuple(line.split())
+            #         for line in file
+            #         if line.strip() and not line.startswith("#")
+            #     ]
             
-            self.tokenizer = GPT2Tokenizer(
-                vocab=vocab,
-                merges=merges
+            self.tokenizer = AutoTokenizer.from_pretrained(
+                model_dir,
+                local_files_only=True,
             )
             self.tokenizer_name = model_name
             logger.info(f"Engine: Tokenizer initialized for model: {model_name}")

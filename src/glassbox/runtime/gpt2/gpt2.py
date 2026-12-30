@@ -17,14 +17,14 @@ class CompletionResult:
     past_key_values: KVCache | None
 
 class Gpt2(torch.nn.Module):
-    def __init__(self, config: GPT2Config, model_dir: Path) -> None:
+    def __init__(self, model_dir: Path) -> None:
         super().__init__()
         self.model_name = "openai-community/gpt2"
-        self.config = config
+        self.config = GPT2Config.from_json_file(str(model_dir / "config.json"))
         self.model = self._load_gpt2(model_dir)
         
 
-    def _load_gpt2(self, model_dir: Path) -> GPT2LMHeadModel:        
+    def _load_gpt2(self, model_dir: Path) -> GPT2LMHeadModel:
         model = GPT2LMHeadModel(self.config)
         
         # load weights / pretrained tensors

@@ -5,20 +5,26 @@ import logging
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from glassbox.engine.exceptions import UnsupportedModelError
 from glassbox.runtime.gpt2.gpt2 import Gpt2
 
 import torch
 from huggingface_hub import hf_hub_download
-from transformers import GPT2Config
 
 from glassbox.config import (
     DEFAULT_DEVICE,
     Device,
 )
 from glassbox.runtime.gpt2.kv_cache import KVCache
+from glassbox.runtime.smollm2.smollm2 import SmolLM2
 
 
 logger = logging.getLogger(__name__)
+
+MODEL_CLASSES = {
+    "openai-community/gpt2": Gpt2,
+    "HuggingFaceTB/SmolLM2-360M-Instruct": SmolLM2,
+}
 
 @dataclass(frozen=True)
 class CompletionResult:
@@ -33,7 +39,7 @@ class Runtime:
     """Owns model weights forward pass."""
 
     def __init__(self) -> None:
-        self.model: Gpt2 | None = None
+        self.model: torch.nn.Module | None = None
         self.model_name: str | None = None
         self.model_load_seconds: float | None = None
         self.device: Device = DEFAULT_DEVICE
@@ -50,8 +56,8 @@ class Runtime:
         logger.debug("Runtime: Device set to %s", device)
         
 
-    def load(self, model_name: str) -> Gpt2:
-        """Load weights for model_name, reusing them when that model is already resident (default gpt2 for now)."""
+    def load(self, model_name: str) -> torch.nn.Module:
+        """Load weights for model_name, reusing them when that model is already resident"""
         if self.model is not None and self.model_name == model_name:
             # if model already loaded on requested device
             if self._weights_are_placed():
@@ -69,6 +75,10 @@ class Runtime:
         
         # Path: load model weights from disk and place them on the requested device
         started_at = time.perf_counter()
+
+        model_class = MODEL_CLASSES.get(model_name)
+        if model_class is None:
+            raise UnsupportedModelError(model_name)
         
         # download weights if not already cached
         model_dir = Path(f"{self.model_files_directory}/{model_name.partition('/')[2]}").expanduser()
@@ -76,16 +86,8 @@ class Runtime:
             logger.debug("Runtime: Model %s not found in cache, downloading from Hugging Face Hub", model_name)
             self._download_model_files(model_name, model_dir)
 
-        # read config
-        logger.debug("Runtime: Loading model config from %s", model_dir / "config.json")
-        config = GPT2Config.from_json_file(
-            str(model_dir / "config.json")
-        )
-        
-        # instantiate model architecture
-        logger.debug("Runtime: Instantiating model architecture for %s", model_name)
-        
-        model = Gpt2(config, model_dir)
+        logger.debug("Runtime: Instantiating config and model architecture for %s", model_name)
+        model = model_class(model_dir)
         
         model.to(device=self.device, dtype=self.dtype)
         model.eval() 

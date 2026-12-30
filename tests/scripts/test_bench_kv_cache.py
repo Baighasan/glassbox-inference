@@ -17,7 +17,7 @@ spec.loader.exec_module(bench)
 
 
 @pytest.fixture
-def model(monkeypatch: pytest.MonkeyPatch) -> Gpt2:
+def model(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Gpt2:
     with torch.random.fork_rng():
         torch.manual_seed(7)
         config = GPT2Config(
@@ -25,7 +25,8 @@ def model(monkeypatch: pytest.MonkeyPatch) -> Gpt2:
         )
         reference = GPT2LMHeadModel(config).eval()
     monkeypatch.setattr(Gpt2, "_load_gpt2", lambda self, model_dir: reference)
-    return Gpt2(config, Path("unused")).eval()
+    config.to_json_file(tmp_path / "config.json")
+    return Gpt2(tmp_path).eval()
 
 
 @pytest.mark.parametrize("output_tokens", [1, 4])
