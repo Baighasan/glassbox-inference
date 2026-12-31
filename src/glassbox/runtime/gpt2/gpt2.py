@@ -63,8 +63,8 @@ class Gpt2(torch.nn.Module):
     
     def forward(
             self, 
-            input_ids: torch.LongTensor | None,
-            attention_mask: torch.LongTensor = None, 
+            input_ids: torch.LongTensor,
+            attention_mask: torch.LongTensor | None = None, 
             past_key_values: KVCache | None = None,
             use_cache: bool = True
         ) -> CompletionResult:

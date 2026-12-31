@@ -49,18 +49,6 @@ class KVCache:
             k_cache[:, :, :end, :],
             v_cache[:, :, :end, :],
         )
-
-        # if self.k_cache[layer_idx] is None:
-        #     self.k_cache[layer_idx] = key
-        # else:
-        #     self.k_cache[layer_idx] = torch.concat([self.k_cache[layer_idx], key], dim=2)
-        
-        # if self.v_cache[layer_idx] is None:
-        #     self.v_cache[layer_idx] = value
-        # else:
-        #     self.v_cache[layer_idx] = torch.concat([self.v_cache[layer_idx], value], dim=2)
-        
-        # return (self.k_cache[layer_idx], self.v_cache[layer_idx])
     
     def get_seq_length(self, layer_idx: int = 0) -> int:
         return self.seq_lengths[layer_idx]
