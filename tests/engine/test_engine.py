@@ -1,11 +1,10 @@
 import asyncio
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import torch
-from transformers import Cache
+from transformers import Cache, GPT2Tokenizer
 
 from glassbox.config import DEFAULT_MODEL
 from glassbox.engine.engine import Engine
@@ -235,22 +234,17 @@ def test_second_generate_reuses_the_tokenizer(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     tokenizer = FakeTokenizer([1], eos_token_id=None)
-    vocab = {"H": 0, "e": 1, "He": 2}
-    merges = [("H", "e")]
     model_dir = tmp_path / "gpt2"
-    model_dir.mkdir()
-    (model_dir / "vocab.json").write_text(json.dumps(vocab))
-    (model_dir / "merges.txt").write_text("#version: 0.2\n\nH e\n")
-    loads: list[tuple[dict[str, int], list[tuple[str, str]]]] = []
+    loads: list[tuple[Path, bool]] = []
 
     def fake_tokenizer(
-        *, vocab: dict[str, int], merges: list[tuple[str, str]]
+        path: Path, *, local_files_only: bool
     ) -> FakeTokenizer:
-        loads.append((vocab, merges))
+        loads.append((path, local_files_only))
         return tokenizer
 
     monkeypatch.setattr(
-        "glassbox.engine.engine.GPT2Tokenizer",
+        "glassbox.engine.engine.AutoTokenizer.from_pretrained",
         fake_tokenizer,
     )
     runtime = FakeRuntime(next_ids=[2, 2])
@@ -260,7 +254,7 @@ def test_second_generate_reuses_the_tokenizer(
     asyncio.run(engine.generate(model_name=DEFAULT_MODEL, text="Hello", max_tokens=1))
     asyncio.run(engine.generate(model_name=DEFAULT_MODEL, text="Hello", max_tokens=1))
 
-    assert loads == [(vocab, merges)]
+    assert loads == [(model_dir, True)]
     assert engine.tokenizer is tokenizer
     assert runtime.load_calls == 2
 
@@ -268,10 +262,10 @@ def test_second_generate_reuses_the_tokenizer(
 def test_generate_loads_local_tokenizer_vocabulary(tmp_path: Path) -> None:
     model_dir = tmp_path / "gpt2"
     model_dir.mkdir()
-    (model_dir / "vocab.json").write_text(
-        json.dumps({"H": 0, "e": 1, "l": 2, "o": 3, "<|endoftext|>": 4})
-    )
-    (model_dir / "merges.txt").write_text("#version: 0.2\n")
+    GPT2Tokenizer(
+        vocab={"H": 0, "e": 1, "l": 2, "o": 3, "<|endoftext|>": 4},
+        merges=[],
+    ).save_pretrained(model_dir)
     runtime = FakeRuntime(next_ids=[2])
     runtime.model_files_directory = tmp_path
     engine = _engine(runtime)

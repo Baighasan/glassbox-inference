@@ -15,7 +15,6 @@ from glassbox.config import (
     DEFAULT_DEVICE,
     DEFAULT_MAX_TOKENS,
     DEFAULT_TEMPERATURE,
-    DEFAULT_MODEL,
     SupportedModels,
     Device,
 )
@@ -120,10 +119,11 @@ class Engine:
         logger.debug("Engine: Tokenized input IDs for model %s: %s", model_name, input_ids.tolist())
 
         prompt_length = input_ids.shape[1]
-        if prompt_length + max_tokens > model.config.n_positions:
+        context_length = model.config.max_position_embeddings
+        if prompt_length + max_tokens > context_length:
             raise ValueError(
                 f"Prompt tokens ({prompt_length}) plus requested generated tokens "
-                f"({max_tokens}) exceed model context length ({model.config.n_positions})"
+                f"({max_tokens}) exceed model context length ({context_length})"
             )
 
         # None means this tokenizer has no stop id. Integers and lists both occur.

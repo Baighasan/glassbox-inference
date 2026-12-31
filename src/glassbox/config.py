@@ -8,7 +8,8 @@ Device = Literal["cpu", "cuda"]
 Dtype = Literal["float32", "float16"]
 SupportedModels = (
     #"distilbert/distilgpt2",                # fp32 - can use for smoke tests since its fast
-    "openai-community/gpt2",                # fp32
+    "openai-community/gpt2",                 # fp32
+    "HuggingFaceTB/SmolLM2-360M-Instruct"    # fp32
     #"openai-community/gpt2-medium",         # fp32
     #"EleutherAI/gpt-neo-125m",              # fp32
     #"Qwen/Qwen2.5-0.5B-Instruct",           # fp16

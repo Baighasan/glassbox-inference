@@ -1,10 +1,10 @@
 import logging
 import math
-from typing import cast
 import torch
 
 from safetensors.torch import load_file
-from transformers import LlamaConfig, LlamaForCausalLM, LlamaDecoderLayer
+from transformers import LlamaConfig, LlamaForCausalLM
+from transformers.models.llama.modeling_llama import apply_rotary_pos_emb
 from pathlib import Path
 from dataclasses import dataclass
 
@@ -81,6 +81,14 @@ class SmolLM2(torch.nn.Module):
         head_dim = self.config.hidden_size // num_heads
         num_kv_groups = num_heads // num_kv_heads
         
+        position_ids = torch.arange(
+            past_length,
+            past_length + seq_len,
+            device=hidden_states.device,
+        ).unsqueeze(0)
+
+        cos, sin = backbone.rotary_emb(hidden_states, position_ids)
+        
         for layer_idx, block in enumerate(backbone.layers):
             normalized_states = block.input_layernorm(hidden_states)
             
@@ -102,7 +110,7 @@ class SmolLM2(torch.nn.Module):
                 batch_size, seq_len, num_kv_heads, head_dim
             ).transpose(1, 2)
             
-            # TODO: Apply RoPE to query and key
+            query, key = apply_rotary_pos_emb(query, key, cos, sin)
             
             if past_key_values is not None:
                 key, value = past_key_values.update(
@@ -132,6 +140,14 @@ class SmolLM2(torch.nn.Module):
             
             # apply attention mask for padding tokens
             if attention_mask is not None:
+                expected_shape = (batch_size, past_length + seq_len)
+
+                if attention_mask.shape != expected_shape:
+                    raise ValueError(
+                        f"Expected attention mask shape {expected_shape}, "
+                        f"got {attention_mask.shape}"
+                    )
+                
                 attention_scores = attention_scores.masked_fill(
                     attention_mask[:, None, None, :] == 0,
                     float("-inf")
@@ -142,7 +158,9 @@ class SmolLM2(torch.nn.Module):
             safe_scores = attention_scores.masked_fill(fully_masked, 0.0)
 
             attention_weights = torch.softmax(
-                safe_scores, dim=-1
+                safe_scores,
+                dim=-1,
+                dtype=self.model.model.embed_tokens.weight.dtype,
             )
             
             attention_weights = attention_weights.masked_fill(

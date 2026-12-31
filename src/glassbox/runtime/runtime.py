@@ -10,6 +10,7 @@ from glassbox.runtime.gpt2.gpt2 import Gpt2
 
 import torch
 from huggingface_hub import hf_hub_download
+from transformers import AutoTokenizer
 
 from glassbox.config import (
     DEFAULT_DEVICE,
@@ -80,11 +81,9 @@ class Runtime:
         if model_class is None:
             raise UnsupportedModelError(model_name)
         
-        # download weights if not already cached
+        # Repair incomplete caches as well as downloading new models.
         model_dir = Path(f"{self.model_files_directory}/{model_name.partition('/')[2]}").expanduser()
-        if not model_dir.is_dir():
-            logger.debug("Runtime: Model %s not found in cache, downloading from Hugging Face Hub", model_name)
-            self._download_model_files(model_name, model_dir)
+        self._download_model_files(model_name, model_dir)
 
         logger.debug("Runtime: Instantiating config and model architecture for %s", model_name)
         model = model_class(model_dir)
@@ -153,19 +152,14 @@ class Runtime:
         self.model_load_seconds = None
         logger.debug("Runtime: Unloaded model weights from device %s", self.device)
 
-    def _download_model_files(self, model_name:str, model_dir: Path) -> None:
-        """Download the given model from Hugging Face manually using urllib.
-
-        Retrieves config.json, model.safetensors, vocab.json, and merges.txt from the Hugging Face Hub and saves them to the model files directory.
-        """
+    def _download_model_files(self, model_name: str, model_dir: Path) -> None:
+        """Fetch missing weights, config, and serialized tokenizer assets."""
         os.makedirs(model_dir, exist_ok=True)
         base_url = f"https://huggingface.co/{model_name}/resolve/main"
         
         files = [
             "config.json",          # architectural blueprint
             "model.safetensors",    # trained parameters
-            "vocab.json",           # token to id lookup table
-            "merges.txt",           # byte pair encoding merges (subword splitting rules)
         ]
         
         for filename in files:
@@ -177,6 +171,13 @@ class Runtime:
                 urllib.request.urlretrieve(url, dest_path)
             else:
                 logger.debug(f"Runtime: {filename} already exists.")
+
+        tokenizer_files = ("tokenizer.json", "tokenizer_config.json")
+        if not all((model_dir / name).is_file() for name in tokenizer_files):
+            logger.debug("Runtime: Downloading tokenizer for %s", model_name)
+            tokenizer = AutoTokenizer.from_pretrained(model_name)
+            # Preserve special tokens and chat templates as well as vocabulary.
+            tokenizer.save_pretrained(model_dir)
 
     def _download_model_files_with_hf_hub(self, model_name: str) -> None:
         """Download the given model from Hugging Face using the Hugging Face Hub."""
