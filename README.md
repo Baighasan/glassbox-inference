@@ -2,7 +2,16 @@
 
 Glassbox is a local LLM inference server that runs models on CPU or CUDA through an OpenAI-compatible completions API. It is a learning project that starts with a working server and progressively opens up each layer, from HTTP requests and token generation to model execution and device memory.
 
-The first version delegated generation to Hugging Face `model.generate()`. Today, Glassbox owns the greedy decode loop, reuses attention keys and values across decoding steps, and uses PyTorch and Transformers for the model forward pass.
+The first version delegated generation to Hugging Face `model.generate()`. Today, Glassbox owns the greedy decode loop, custom GPT-2 and SmolLM2 forward passes, and preallocated attention key/value caches. PyTorch executes the tensor operations; Transformers still supplies model components, configuration, tokenizers, and reference implementations for correctness checks.
+
+## Recent progress
+
+- **Custom model execution:** GPT-2 now has an explicit forward pass covering embeddings, attention, causal and padding masks, residual connections, and output logits. The new `HuggingFaceTB/SmolLM2-360M-Instruct` path adds rotary position embeddings and grouped-query attention.
+- **Owned KV-cache storage:** model-specific caches allocate capacity up front and append keys and values with slice copies. They track each layer's sequence length and reject capacity overflow. SmolLM2 stores only its key/value heads before expanding them for attention.
+- **Context validation:** the engine checks the tokenized prompt plus the requested generation budget against the model's context limit before prefill.
+- **Local loading:** the runtime downloads configuration and safetensors weights into `~/.cache/glassbox/models/<model-name>/`, maps checkpoint parameters, and handles tied embeddings. Tokenizer serialization preserves special tokens and chat templates; missing required files are fetched on subsequent loads, and the engine reads the tokenizer locally.
+- **Correctness coverage:** tiny CPU models compare both custom forward passes against Transformers, including masked prefill and cached single-token or multi-token decoding. Cache tests cover storage properties, growth, and overflow. SmolLM2 tests exercise both grouped-query and multi-head attention.
+- **Measurement and diagnostics:** a dynamic-versus-preallocated cache benchmark records output parity, throughput, latency, and allocated versus utilized memory. Engine and Runtime logs now have colored component prefixes and more detailed loading and decode diagnostics.
 
 ## How it works
 
@@ -37,11 +46,12 @@ The first version delegated generation to Hugging Face `model.generate()`. Today
                               |
                               v
 +-----------------------------------------------------------+
-| Runtime (PyTorch + Transformers)                          |
+| Runtime (custom forward passes on PyTorch)                 |
 |                                                           |
 | - Load and reuse one resident model                       |
 | - Move token IDs and attention mask to the device         |
-| - Run the model forward in torch.inference_mode()         |
+| - Run GPT-2 or SmolLM2 in torch.inference_mode()            |
+| - Own preallocated per-layer KV-cache tensors              |
 | - Return logits, updated KV cache, and CUDA memory stats  |
 +-----------------------------------------------------------+
                               |
@@ -58,7 +68,7 @@ The first version delegated generation to Hugging Face `model.generate()`. Today
 
 - **Server** uses FastAPI to validate requests and return generated text, token usage, latency, throughput, and device metrics.
 - **Engine** formats and tokenizes the prompt, runs a full prompt prefill, then sends one new token per decode step with the request's KV cache. It selects tokens with greedy argmax and stops at an end-of-sequence token or the requested limit.
-- **Runtime** loads one model at a time, places weights and inputs on CPU or CUDA, and returns logits, the updated Transformers cache, and CUDA memory metrics. Inference currently uses FP32 on both devices.
+- **Runtime** loads one model at a time, places weights and inputs on CPU or CUDA, and returns logits, the updated Glassbox KV cache, and CUDA memory metrics. Inference currently uses FP32 on both devices.
 
 ## Quick start
 
@@ -77,7 +87,17 @@ curl http://127.0.0.1:8000/v1/completions \
   -d '{"model":"openai-community/gpt2","prompt":"The future of computing is","max_tokens":32}'
 ```
 
-The request's `model` field selects the model. The first request loads its weights, and subsequent requests reuse them while that model is resident. Accepted models include GPT‑2, DistilGPT‑2, GPT‑2 Medium, GPT‑Neo 125M, Qwen2.5 0.5B Instruct, and TinyLlama 1.1B Chat. [Exact model IDs](src/glassbox/config.py)
+The request's `model` field selects the model. The first request downloads missing files and loads its weights; subsequent requests reuse them while that model is resident. The current supported models are `openai-community/gpt2` and `HuggingFaceTB/SmolLM2-360M-Instruct`. The earlier DistilGPT-2, GPT-2 Medium, GPT-Neo, Qwen, and TinyLlama entries are disabled while execution moves to custom model implementations. [Model configuration](src/glassbox/config.py)
+
+To use SmolLM2, send the same endpoint an instruction prompt:
+
+```bash
+curl http://127.0.0.1:8000/v1/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"HuggingFaceTB/SmolLM2-360M-Instruct","prompt":"Explain why the sky is blue in one sentence.","max_tokens":64}'
+```
+
+The engine applies the tokenizer's chat template when one is available. Generation remains greedy (`temperature=0`), with one request sequence at a time and no streaming.
 
 - `GET /health` reports model load status, device, dtype, and model load time.
 - `GET /v1/models` currently lists GPT‑2.
@@ -91,7 +111,11 @@ The request's `model` field selects the model. The first request loads its weigh
 
 A completion request can override the defaults with `device` and `max_tokens`.
 
-## KV-cache benchmark
+## KV-cache benchmarks
+
+### Cached versus uncached baseline
+
+The results below were recorded before the custom forward passes and preallocated caches were introduced. They are a historical baseline, not measurements of the current runtime; rerunning the commands uses the current implementation.
 
 The benchmark uses GPT‑2 in FP32 with batch size one across six workloads spanning 32–768 prompt tokens and 32–256 generated tokens. Each trial starts with loaded weights and tokenized inputs after warmup. Suite throughput is total generated tokens divided by total prefill and decode time. Each latency column in the summary shows the median across the six workloads.
 
@@ -124,6 +148,28 @@ uv run python scripts/bench_kv_cache.py --device cpu --cpu-threads 8 --repeats 1
 uv run python scripts/bench_kv_cache.py --device cuda --repeats 3
 ```
 
+### Dynamic versus preallocated cache
+
+The December 29 benchmark isolates cache allocation using the custom GPT-2 forward pass on the Quadro T2000, in FP32 with batch size one. It compares concatenating K/V tensors on each step with the production cache's preallocated 1,024-position storage. Each of six workloads has a warmup and five measured trials per mode; all 60 measured generations matched token-for-token.
+
+| Prompt / output tokens | Dynamic tok/s | Preallocated tok/s | Dynamic peak GPU MiB | Preallocated peak GPU MiB |
+| --- | ---: | ---: | ---: | ---: |
+| 32 / 32 | 140.70 | 136.80 | 494.81 | 563.72 |
+| 128 / 64 | 142.15 | 140.27 | 538.53 | 589.28 |
+| 256 / 128 | 128.70 | 121.91 | 585.04 | 625.79 |
+| 512 / 128 | 112.79 | 114.95 | 688.64 | 712.64 |
+| 512 / 256 | 118.30 | 120.39 | 688.64 | 712.64 |
+| 768 / 256 | 103.39 | 103.04 | 818.30 | 815.05 |
+
+Preallocation did not produce a consistent throughput improvement in this run: changes ranged from -5.3% to +1.9%. It reserves 72 MiB of KV storage for every workload, increasing peak memory for short requests; near full context, peak memory was slightly lower than with dynamic allocation. These are warmed model/decode-loop measurements, excluding loading, tokenization, and HTTP overhead, with no claim of statistical significance for small timing differences. See the [full methodology and latency results](docs/cache-allocation-benchmarks.md) and [raw trials](docs/cache-allocation-cuda.json).
+
+```bash
+uv run python scripts/bench_cache_allocation.py --device cuda --repeats 5 \
+  --json /tmp/glassbox-cache-allocation.json
+```
+
+This allocation benchmark currently requires `vocab.json` and `merges.txt` in the local GPT-2 model directory, in addition to the runtime's required model and tokenizer files. It also accepts `--device cpu`.
+
 ## Where it's going
 
 The MVP target is to serve `TinyLlama/TinyLlama-1.1B-Chat-v1.0` end to end on a 4 GiB Quadro T2000 with all weights on the GPU. The roadmap also covers model-backed chat completions, separate prefill and decode timings, streaming, batching, and lower-level execution. [Project plan](docs/project-plan.md)
@@ -136,4 +182,4 @@ uv run pytest -m model
 uv build
 ```
 
-The model tests compare Glassbox token IDs with Hugging Face greedy generation on CPU and, when available, CUDA.
+The default test run excludes tests marked `model` and covers API behavior, configuration, loading, engine logic, custom forward-pass parity with tiny CPU models, KV-cache behavior, and benchmark helpers. The opt-in model tests load GPT-2 and compare Glassbox token IDs with Hugging Face greedy generation on CPU and, when available, CUDA. SmolLM2's forward-pass parity tests use tiny CPU weights; they do not establish full-checkpoint GPU performance.
