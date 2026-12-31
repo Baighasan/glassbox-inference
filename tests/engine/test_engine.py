@@ -4,11 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from transformers import Cache, GPT2Tokenizer
+from transformers import GPT2Tokenizer
 
 from glassbox.config import DEFAULT_MODEL
 from glassbox.engine.engine import Engine
 from glassbox.engine.exceptions import UnsupportedModelError
+from glassbox.runtime.cache.static import StaticCache
 
 
 class FakeTokenizer:
@@ -50,7 +51,9 @@ class FakeRuntime:
     def load(self, model_name: str) -> object:
         self.load_calls += 1
         self.model_name = model_name
-        self.model = SimpleNamespace(config=SimpleNamespace(n_positions=512))
+        self.model = SimpleNamespace(
+            config=SimpleNamespace(max_position_embeddings=512)
+        )
         self.model_load_seconds = 0.1
         return self.model
 
@@ -58,7 +61,7 @@ class FakeRuntime:
         self,
         input_ids: torch.Tensor,
         attention_mask: torch.Tensor,
-        past_key_values: Cache | None,
+        past_key_values: StaticCache | None,
     ) -> SimpleNamespace:
         del attention_mask
         token_id = self.next_ids[self.forward_calls]

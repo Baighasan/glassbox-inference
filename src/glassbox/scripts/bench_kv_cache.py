@@ -20,7 +20,7 @@ from transformers import AutoTokenizer
 
 from glassbox.config import DEFAULT_MODEL, Device
 from glassbox.runtime.gpt2.gpt2 import Gpt2
-from glassbox.runtime.gpt2.kv_cache import KVCache
+from glassbox.runtime.cache.static import StaticCache
 from glassbox.runtime.runtime import Runtime
 
 
@@ -68,7 +68,7 @@ class DynamicKVCache:
         return key.size(2) if key is not None else 0
 
 
-def _cache_storage_bytes(cache: KVCache | DynamicKVCache) -> int:
+def _cache_storage_bytes(cache: StaticCache | DynamicKVCache) -> int:
     """Count unique backing storage, including any retained QKV views."""
     storages = {}
     for tensors in (cache.k_cache, cache.v_cache):
@@ -87,7 +87,7 @@ def _generate(
     use_cache: bool,
     mark_token: Callable[[], None] | None = None,
     cache_mode: str = "static",
-) -> tuple[torch.Tensor, KVCache | DynamicKVCache | None]:
+) -> tuple[torch.Tensor, StaticCache | DynamicKVCache | None]:
     input_ids = prompt_ids
     attention_mask = torch.ones_like(prompt_ids)
     cache = (

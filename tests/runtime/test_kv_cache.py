@@ -1,11 +1,11 @@
 import pytest
 import torch
 
-from glassbox.runtime.gpt2.kv_cache import KVCache
+from glassbox.runtime.cache.static import StaticCache
 
 
 def test_cache_starts_empty() -> None:
-    cache = KVCache(
+    cache = StaticCache(
         num_layers=3, batch_size=1, num_heads=2, max_seq_len=3,
         head_dim=4, dtype=torch.float32, device=torch.device("cpu"),
     )
@@ -20,7 +20,7 @@ def test_cache_starts_empty() -> None:
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 def test_updates_preserve_prefix_and_append_on_sequence_axis(dtype: torch.dtype) -> None:
-    cache = KVCache(
+    cache = StaticCache(
         num_layers=2, batch_size=2, num_heads=3, max_seq_len=6,
         head_dim=4, dtype=dtype, device=torch.device("cpu"),
     )
@@ -66,7 +66,7 @@ def test_updates_preserve_prefix_and_append_on_sequence_axis(dtype: torch.dtype)
 def test_capacity_overflow_leaves_cache_unchanged(
     initial_length: int, append_length: int,
 ) -> None:
-    cache = KVCache(
+    cache = StaticCache(
         num_layers=1, batch_size=2, num_heads=3, max_seq_len=4,
         head_dim=4, dtype=torch.float32, device=torch.device("cpu"),
     )
@@ -89,11 +89,11 @@ def test_capacity_overflow_leaves_cache_unchanged(
 
 
 def test_layers_and_cache_instances_are_independent() -> None:
-    cache = KVCache(
+    cache = StaticCache(
         num_layers=2, batch_size=1, num_heads=2, max_seq_len=3,
         head_dim=4, dtype=torch.float32, device=torch.device("cpu"),
     )
-    other = KVCache(
+    other = StaticCache(
         num_layers=2, batch_size=1, num_heads=2, max_seq_len=3,
         head_dim=4, dtype=torch.float32, device=torch.device("cpu"),
     )

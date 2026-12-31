@@ -8,14 +8,14 @@ from transformers.models.llama.modeling_llama import apply_rotary_pos_emb
 from pathlib import Path
 from dataclasses import dataclass
 
-from glassbox.runtime.smollm2.kv_cache import KVCache
+from glassbox.runtime.cache.static import StaticCache
 
 logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class CompletionResult:
     logits: torch.Tensor
-    past_key_values: KVCache | None
+    past_key_values: StaticCache | None
 
 class SmolLM2(torch.nn.Module):
     def __init__(self, model_dir: Path) -> None:
@@ -47,13 +47,16 @@ class SmolLM2(torch.nn.Module):
         self, 
         input_ids: torch.LongTensor,
         attention_mask: torch.LongTensor | None = None, 
-        past_key_values: KVCache | None = None,
+        past_key_values: StaticCache | None = None,
         use_cache: bool = True
     ) -> CompletionResult:
         if use_cache and past_key_values is None:
-            past_key_values = KVCache(
-                config=self.config,
+            past_key_values = StaticCache(
+                num_layers=self.config.num_hidden_layers,
                 batch_size=input_ids.shape[0],
+                num_heads=self.config.num_key_value_heads,
+                max_seq_len=self.config.max_position_embeddings,
+                head_dim=self.config.head_dim,
                 dtype=self.model.model.embed_tokens.weight.dtype,
                 device=self.model.model.embed_tokens.weight.device,
             )

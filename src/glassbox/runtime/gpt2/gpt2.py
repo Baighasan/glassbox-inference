@@ -7,14 +7,14 @@ from transformers import GPT2Config, GPT2LMHeadModel
 from dataclasses import dataclass
 from pathlib import Path
 
-from glassbox.runtime.gpt2.kv_cache import KVCache
+from glassbox.runtime.cache.static import StaticCache
 
 logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class CompletionResult:
     logits: torch.Tensor
-    past_key_values: KVCache | None
+    past_key_values: StaticCache | None
 
 class Gpt2(torch.nn.Module):
     def __init__(self, model_dir: Path) -> None:
@@ -65,12 +65,12 @@ class Gpt2(torch.nn.Module):
             self, 
             input_ids: torch.LongTensor,
             attention_mask: torch.LongTensor | None = None, 
-            past_key_values: KVCache | None = None,
+            past_key_values: StaticCache | None = None,
             use_cache: bool = True
         ) -> CompletionResult:
         """Custom forward pass implementation. Returns logits as a tensor."""
         if use_cache and past_key_values is None:
-            past_key_values = KVCache(
+            past_key_values = StaticCache(
                 num_layers=self.config.n_layer,
                 batch_size=input_ids.shape[0],
                 num_heads=self.config.n_head,

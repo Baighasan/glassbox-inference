@@ -16,7 +16,7 @@ from glassbox.config import (
     DEFAULT_DEVICE,
     Device,
 )
-from glassbox.runtime.gpt2.kv_cache import KVCache
+from glassbox.runtime.cache.static import StaticCache
 from glassbox.runtime.smollm2.smollm2 import SmolLM2
 
 
@@ -30,7 +30,7 @@ MODEL_CLASSES = {
 @dataclass(frozen=True)
 class CompletionResult:
     logits: torch.Tensor
-    past_key_values: KVCache | None
+    past_key_values: StaticCache | None
     gpu_memory_allocated_mb: float | None
     gpu_peak_memory_allocated_mb: float | None
     gpu_memory_reserved_mb: float | None
@@ -106,7 +106,7 @@ class Runtime:
             return False
         return parameter.device.type == self.device and parameter.dtype == self.dtype
 
-    def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor, past_key_values: KVCache | None) -> CompletionResult:
+    def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor, past_key_values: StaticCache | None) -> CompletionResult:
         """Return logits and device memory stats for the given inputs."""
         input_ids = input_ids.to(self.device)
         attention_mask = attention_mask.to(self.device)
